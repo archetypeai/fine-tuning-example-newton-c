@@ -86,7 +86,9 @@ def main() -> None:
     classes = sorted([d.name for d in (SRC / "test").iterdir() if d.is_dir()])[:args.classes]
     records, labels = build_eval_records(classes, args.per_class, args.n_frames, args.max_side,
                                          open_ended=args.open_ended)
-    tag = "baseline" if args.baseline else "finetuned"
+    # Distinct tag per (model, prompt-style) so closed-set and open-ended runs keep
+    # separate job-id / label / eval files (the combined summary needs both).
+    tag = ("baseline" if args.baseline else "finetuned") + ("_open" if args.open_ended else "")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     eval_path = DATA_DIR / f"eval_infer_{tag}.jsonl"
     with eval_path.open("w") as f:

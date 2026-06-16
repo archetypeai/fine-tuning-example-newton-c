@@ -55,17 +55,24 @@ baseline inference is pinned to the same base, so the before/after is apples-to-
 | Step | Command | What it does |
 |------|---------|--------------|
 | 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
-| 2. Upload | `python 2_upload/upload_files.py` | Upload the JSONL splits; record `file_ids` |
+| 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
-| 4a. Baseline | `python 4_inference/run_inference.py --baseline` | Base C model on the test set — the "before" |
-| 4b. Fine-tuned | `python 4_inference/run_inference.py` | Fine-tuned model on the test set — the "after" |
-| 5a. Score one | `python 5_evaluate/evaluate_results.py --baseline` (or `--finetuned`) | Accuracy + per-class P/R/F1 for a single run |
-| 5b. Compare | `python 5_evaluate/evaluate_results.py --compare` | Baseline vs fine-tuned + delta (needs **both** jobs) |
+| 4. Inference | `python 4_inference/run_inference.py [--baseline] [--open-ended]` | Classify the test set via JOS batch (`activity-detection`). `--baseline` = base model (omit = fine-tuned); `--open-ended` = drop the candidate-label list from the prompt |
+| 5. Score | `python 5_evaluate/evaluate_results.py --baseline` \| `--finetuned` \| `--compare` | Accuracy + per-class P/R/F1 (substring match) |
+| 6. LLM judge | `python 5_evaluate/llm_judge.py --baseline` \| `--finetuned` | Re-score the **open-ended** predictions with Claude Opus 4.8 (semantic) |
+| 7. Summarize | `python 5_evaluate/summarize.py --baseline` \| `--finetuned` | Per-class table: closed-set vs open-ended (LLM-judged) |
 
-You don't have to wait for both runs to score — run `--baseline` to get the "before"
-number as soon as step 4a completes; `--finetuned` once step 4b completes; `--compare`
-only once **both** exist. Score a run **after** its inference job reaches `COMPLETED`
-(scoring a still-`RUNNING` job fetches partial/zero outputs).
+Notes:
+- **Score only after the inference job reaches `COMPLETED`** — a still-`RUNNING` job
+  returns partial/zero outputs.
+- **`--baseline` and `--open-ended` are independent toggles.** The four combinations
+  produce four runs (closed/open × base/fine-tuned), each with its own job-id and label
+  files. Step 5 scores closed-set (substring); steps 6–7 use the open-ended run.
+- **`summarize.py` needs both runs for a model** — closed-set (`run_inference --baseline`)
+  *and* open-ended (`run_inference --baseline --open-ended`) — then merges them per class.
+- **You don't have to wait for both models to score.** Run `--baseline` for the "before"
+  as soon as step 4 (baseline) completes; `--finetuned` after the fine-tuned run; `--compare`
+  once both exist.
 
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
