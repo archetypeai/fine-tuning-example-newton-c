@@ -95,8 +95,12 @@ def main() -> None:
     (DATA_DIR / f"eval_labels_{tag}.json").write_text(json.dumps(labels))
     print(f"Built {len(records)} eval records ({len(classes)} classes) -> {eval_path.name}")
 
+    import hashlib
     from atai_ft import upload_file  # reuse the same /v0.5/files upload helper
-    file_id = upload_file(eval_path, upload_name=f"fusion_eval_infer_{tag}.jsonl")
+    # Name by content hash: platform file_ids are immutable, so a fixed name would
+    # 409-reuse a stale eval file when the records change (frames/classes/count).
+    tag_hash = hashlib.sha1(eval_path.read_bytes()).hexdigest()[:8]
+    file_id = upload_file(eval_path, upload_name=f"fusion_eval_infer_{tag}_{tag_hash}.jsonl")
     print(f"Uploaded eval file_id={file_id}")
 
     payload = {
