@@ -68,10 +68,12 @@ def judge(client: anthropic.Anthropic, actual: str, prediction: str) -> dict:
 
 def main() -> None:
     args = sys.argv[1:]
+    # The judge scores OPEN-ENDED predictions, so it targets the `_open` run
+    # (produced by `run_inference.py --baseline --open-ended`).
     if "--baseline" in args:
-        job_id, labels = _load("baseline")
+        job_id, labels = _load("baseline_open")
     elif "--finetuned" in args:
-        job_id, labels = _load("finetuned")
+        job_id, labels = _load("finetuned_open")
     elif len(args) >= 2:
         job_id, labels = args[0], json.loads(Path(args[1]).read_text())
     else:
