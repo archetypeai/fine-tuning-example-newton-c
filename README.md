@@ -154,8 +154,8 @@ Held-out test set (75 clips, 10 classes):
 
 | Mode | Baseline | Fine-tuned |
 |---|---|---|
-| Closed-set, strict (substring) | **70 / 75 = 93.3%** | _(pending — see serving note)_ |
-| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | _(pending)_ |
+| Closed-set, strict (substring) | **70 / 75 = 93.3%** | _(run step 6 + 7)_ |
+| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | _(run step 6 + 7)_ |
 
 Same headline both ways — but **the failures are in different classes**, which is the
 interesting part.
@@ -184,18 +184,41 @@ says "dunk"/"dunking". So **the label list paradoxically suppresses the finer su
 
 **Fine-tuning target to watch:** `BasketballDunk`. It's the one class the base model
 systematically gets wrong closed-set (the granularity/vocabulary gap) — exactly what a
-fine-tune on labeled dunk clips should be able to fix. The fine-tuned column above is
-pending the serving question below.
+fine-tune on labeled dunk clips should be able to fix. Fill the fine-tuned column by
+running steps 5–7; serving uses `config.checkpoint_id` (see below).
 
-## Known open item: serving the fine-tuned model
+## Serving the fine-tuned model (how the "after" works)
 
-A completed fine-tune produces a `fine_tuned_model` name (and a `ckp_…` checkpoint). The
-`activity-detection` `model_variant` is a **closed enum of base models**, so pointing it
-at the fine-tuned model requires the platform to expose that model to inference. Step 4b
-passes the `fine_tuned_model` name as the model; if your dev org hasn't wired fine-tuned
-models into the batch-inference enum yet, that call is rejected and the "after" number
-isn't reproducible until it lands. The training half and the baseline half are fully
-working today.
+The fine-tune produces a **checkpoint** (`ckp_…`). To serve it for batch inference, run
+the **base** variant and pass the checkpoint via **`config.checkpoint_id`** — the
+`activity-detection` worker merges the LoRA adapter onto the base model:
+
+```json
+"parameters": { "worker": { "config": {
+  "model_variant": "newton/c:2.5.1-8b-base",
+  "checkpoint_id":  "ckp_…"
+}}}
+```
+
+That's the only difference from a baseline job (which omits `checkpoint_id`).
+`run_inference.py` does this automatically: with no `--baseline`, it reads
+`dataset/checkpoint_id.txt` (written by step 5) and attaches it.
+
+**Picking the checkpoint.** A fine-tune may save several checkpoints (one per
+`save_steps`), each with `val/` metrics. `create_fine_tune_job.py` keeps the one with the
+**lowest `eval_loss`** (what the `val/` split is for) and writes it to
+`dataset/checkpoint_id.txt`; override with `run_inference.py --checkpoint <ckp_id>`. (This
+demo's run produced a single checkpoint, so there's nothing to choose.)
+
+> Two gotchas seen on dev: (1) the checkpoint is attached as `config.checkpoint_id`, **not**
+> as a `model_variant` name (rejected by the base-only enum) nor via a `worker.checkpoint`
+> input port (not exposed by the resolvable pipeline version); (2) the job's
+> `fine_tuned_model` field stays `None` (the `promote` → `/v0.5/models` path is *Future
+> support*), so serving relies on the `ckp_…` id directly.
+
+> Heavy over-training in this demo: with the full 300-clip train set and the worker's fixed
+> `max_steps=1024`, the checkpoint ran **~56 epochs** (eval_loss ~1.21). The canonical API
+> exposes `n_epochs` but not `max_steps`, so small datasets over-train — worth tuning.
 
 ## Notes
 

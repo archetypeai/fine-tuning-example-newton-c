@@ -67,12 +67,24 @@ def main() -> None:
     status = final.get("status")
     print(f"\nFinished: {status}")
     if status == "COMPLETED":
-        model = final.get("fine_tuned_model")
-        if model:
-            (DATA_DIR / "fine_tuned_model.txt").write_text(model)
-            print(f"fine_tuned_model = {model}  (saved to dataset/fine_tuned_model.txt)")
         ckpts = atai_ft.get_checkpoints(job_id)
-        print(f"checkpoints ({len(ckpts)}): " + json.dumps(ckpts)[:500])
+        print(f"checkpoints ({len(ckpts)}):")
+        for c in ckpts:
+            m = c.get("metrics", {})
+            print(f"  {c['id']}  step={c.get('step')}  eval_loss={m.get('eval_loss')}  epoch={m.get('epoch')}")
+        # Serving uses the checkpoint id (config.checkpoint_id on the base variant).
+        # A fine-tune can save several checkpoints (one per save_steps); pick the one
+        # with the best (lowest) validation loss — that's what the val split is for.
+        # Fall back to the latest step when no eval_loss is reported.
+        if ckpts:
+            scored = [c for c in ckpts if c.get("metrics", {}).get("eval_loss") is not None]
+            best = (min(scored, key=lambda c: c["metrics"]["eval_loss"]) if scored
+                    else max(ckpts, key=lambda c: c.get("step", 0)))
+            (DATA_DIR / "checkpoint_id.txt").write_text(best["id"])
+            print(f"\nbest checkpoint (lowest eval_loss) = {best['id']}  → dataset/checkpoint_id.txt")
+            print("  (override with: run_inference.py --checkpoint <ckp_id>)")
+        if final.get("fine_tuned_model"):
+            (DATA_DIR / "fine_tuned_model.txt").write_text(final["fine_tuned_model"])
         print("Next: python 4_inference/run_inference.py")
     else:
         if final.get("errors"):

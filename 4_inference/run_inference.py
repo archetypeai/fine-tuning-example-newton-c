@@ -61,7 +61,7 @@ def build_eval_records(classes: list[str], per_class: int, n_frames: int, max_si
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--baseline", action="store_true", help="run the base model instead of the fine-tuned one")
-    p.add_argument("--model", default=None, help="explicit model id/variant to run")
+    p.add_argument("--checkpoint", default=None, help="explicit fine-tune checkpoint id (ckp_...); else reads dataset/checkpoint_id.txt")
     p.add_argument("--base-variant", default=BASE_VARIANT_DEFAULT)
     p.add_argument("--open-ended", action="store_true",
                    help="don't list candidate labels in the prompt (for open-ended + LLM-judge scoring)")
@@ -72,16 +72,20 @@ def main() -> None:
     p.add_argument("--no-watch", action="store_true")
     args = p.parse_args()
 
-    # Pick the model: base variant for baseline, else the fine-tuned model.
-    if args.baseline:
-        model = args.base_variant
-    elif args.model:
-        model = args.model
-    else:
-        ftm = DATA_DIR / "fine_tuned_model.txt"
-        if not ftm.exists():
-            raise SystemExit("No dataset/fine_tuned_model.txt — run 3_fine_tune first, or pass --model / --baseline.")
-        model = ftm.read_text().strip()
+    # The fine-tuned C model is served by running the BASE variant and attaching
+    # its LoRA checkpoint via config.checkpoint_id (the platform merges the adapter
+    # onto the base). model_variant is always a base variant; baseline omits the
+    # checkpoint, fine-tuned adds it.
+    model_variant = args.base_variant
+    checkpoint_id = None
+    if not args.baseline:
+        if args.checkpoint:
+            checkpoint_id = args.checkpoint
+        else:
+            ckpt = DATA_DIR / "checkpoint_id.txt"
+            if not ckpt.exists():
+                raise SystemExit("No dataset/checkpoint_id.txt — run 3_fine_tune first, or pass --checkpoint / --baseline.")
+            checkpoint_id = ckpt.read_text().strip()
 
     classes = sorted([d.name for d in (SRC / "test").iterdir() if d.is_dir()])[:args.classes]
     records, labels = build_eval_records(classes, args.per_class, args.n_frames, args.max_side,
@@ -105,18 +109,22 @@ def main() -> None:
     file_id = upload_file(eval_path, upload_name=f"fusion_eval_infer_{tag}_{tag_hash}.jsonl")
     print(f"Uploaded eval file_id={file_id}")
 
+    config = {
+        "model_variant": model_variant,
+        # deterministic decoding for a stable eval
+        "generation": {"do_sample": False, "max_new_tokens": 64},
+    }
+    if checkpoint_id:
+        config["checkpoint_id"] = checkpoint_id   # serve the fine-tuned LoRA on the base
     payload = {
         "name": f"fusion-activity-{tag}",
         "pipeline_type": "batch",
         "pipeline_key": "activity-detection",
         "inputs": {"worker.data": [{"file_id": file_id}]},
-        "parameters": {"worker": {"parallelism": 1, "config": {
-            "model_variant": model,
-            # deterministic decoding for a stable eval
-            "generation": {"do_sample": False, "max_new_tokens": 64},
-        }}},
+        "parameters": {"worker": {"parallelism": 1, "config": config}},
     }
-    print(f"Creating activity-detection job (model={model}) ...")
+    print(f"Creating activity-detection job (model_variant={model_variant}"
+          f"{', checkpoint='+checkpoint_id if checkpoint_id else ' [baseline]'}) ...")
     job = jos.create_job(payload)
     job_id = job["id"]
     (DATA_DIR / f"{tag}_job_id.txt").write_text(job_id)
