@@ -59,7 +59,13 @@ baseline inference is pinned to the same base, so the before/after is apples-to-
 | 3. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
 | 4a. Baseline | `python 4_inference/run_inference.py --baseline` | Base C model on the test set — the "before" |
 | 4b. Fine-tuned | `python 4_inference/run_inference.py` | Fine-tuned model on the test set — the "after" |
-| 5. Compare | `python 5_evaluate/evaluate_results.py --compare` | Baseline vs fine-tuned accuracy |
+| 5a. Score one | `python 5_evaluate/evaluate_results.py --baseline` (or `--finetuned`) | Accuracy + per-class P/R/F1 for a single run |
+| 5b. Compare | `python 5_evaluate/evaluate_results.py --compare` | Baseline vs fine-tuned + delta (needs **both** jobs) |
+
+You don't have to wait for both runs to score — run `--baseline` to get the "before"
+number as soon as step 4a completes; `--finetuned` once step 4b completes; `--compare`
+only once **both** exist. Score a run **after** its inference job reaches `COMPLETED`
+(scoring a still-`RUNNING` job fetches partial/zero outputs).
 
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
