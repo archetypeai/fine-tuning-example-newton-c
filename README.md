@@ -1,0 +1,118 @@
+# Fine-Tuning Fusion (Newton C) on Archetype AI — an end-to-end example
+
+This repository is a hands-on, end-to-end example of **fine-tuning the Archetype AI
+fusion model** — internally the **Newton C-series** multimodal model — and measuring
+whether the fine-tuned model beats the base model on a video task.
+
+The task is **video action recognition**: given a short clip, name the action. We use
+a 10-class subset of [UCF101](https://www.crcv.ucf.edu/data/UCF101.php).
+
+Everything runs in the cloud against the **dev** platform through the API. You don't
+need a GPU or the model weights — just an API key.
+
+## The idea
+
+"Fusion" is Archetype's Newton C model (served under the `Newton::`/`newton` namespace).
+It reasons over images, video, and text. This example:
+
+1. **Baseline (no training).** Run the **base** C model on the test clips and score it.
+2. **Fine-tune.** LoRA-fine-tune the same base model on labeled UCF101 clips.
+3. **Compare.** Run the fine-tuned model on the same test clips and compare.
+
+Both the baseline and the fine-tuned run are scored through the **same batch-inference
+pipeline**, so the comparison isolates the model, not the harness.
+
+## Two platform surfaces (this is the important part)
+
+Fine-tuning and inference go through **different** APIs on dev:
+
+| Step | API | Endpoint |
+|---|---|---|
+| **Fine-tune** | Canonical fine-tuning API (OpenAI-style; the Console uses it too) | `POST /v0.6/fine_tuning/jobs` |
+| **Inference** (baseline *and* fine-tuned) | JOS batch jobs | `POST /v0.5/batch/jobs`, `pipeline_key: activity-detection` |
+
+> Note the fine-tuning namespace is **`/v0.6/fine_tuning`** (v0.6, underscore) — not the
+> older prod `/v0.5/fine-tune/jobs` route. Both are reachable with an `ATAI_API_KEY`.
+
+`atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference.
+
+## Which model? **`newton/c:2.5.1-8b-base`**
+
+This is the one model that is **both fine-tunable and servable** on dev today:
+
+| Model | Fine-tunable (`fine-tuning-newton`) | Servable (`activity-detection`) |
+|---|---|---|
+| C2.5.1-2b | ✅ | ❌ (inference rejects 2b) |
+| **C2.5.1-8b** | ✅ | ✅ |
+| C2.6.0-8b / 2.6-30b | ❌ (not in the fine-tune presets) | ✅ |
+
+The canonical create takes `model: "newton"` and does **not** expose a variant knob, so
+the `fine-tuning-newton` pipeline uses its default base — `newton/c:2.5.1-8b-base`. The
+baseline inference is pinned to the same base, so the before/after is apples-to-apples.
+
+## Pipeline at a glance
+
+| Step | Command | What it does |
+|------|---------|--------------|
+| 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
+| 2. Upload | `python 2_upload/upload_files.py` | Upload the JSONL splits; record `file_ids` |
+| 3. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
+| 4a. Baseline | `python 4_inference/run_inference.py --baseline` | Base C model on the test set — the "before" |
+| 4b. Fine-tuned | `python 4_inference/run_inference.py` | Fine-tuned model on the test set — the "after" |
+| 5. Compare | `python 5_evaluate/evaluate_results.py --compare` | Baseline vs fine-tuned accuracy |
+
+State flows between steps through small files in `dataset/` (`file_ids.json`,
+`fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
+
+## Setup
+
+```bash
+cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to dev)
+pip install requests opencv-python pillow    # or: uv sync
+```
+
+## Getting the data
+
+The raw UCF101 clips are large and **not committed**. Fetch the 10-class subset (~100 MB)
+with `1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the
+Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>/*.mp4`.
+
+## Data formats (they differ between the two APIs)
+
+- **Training** (`/v0.6/fine_tuning`) — JSONL of OpenAI `messages`. A clip becomes N
+  evenly-sampled frames as `image_url` (inline `data:image/jpeg;base64,...`) plus a text
+  question, with the action label as the assistant turn.
+- **Inference** (`activity-detection`) — JSONL of `InferenceRecord`
+  (`{system, instruction, prompt, inputs: [{type, format, data}]}`). Inputs can be
+  `image` frames or a whole `video` (base64); the pipeline samples frames internally
+  (`max_video_frames`). Output rows are `{"line_index", "prediction"}`.
+
+## Results
+
+On the held-out test clips, scored through `activity-detection`:
+
+| Model | Accuracy |
+|---|---|
+| **Baseline** (`newton/c:2.5.1-8b-base`) | _(run step 4a)_ |
+| **Fine-tuned** (LoRA on UCF101) | _(run step 4b — see the serving note below)_ |
+
+(The baseline pipeline is verified end-to-end; on a 3-class smoke set the base model
+scored 3/3. Fill this table from your own run.)
+
+## Known open item: serving the fine-tuned model
+
+A completed fine-tune produces a `fine_tuned_model` name (and a `ckp_…` checkpoint). The
+`activity-detection` `model_variant` is a **closed enum of base models**, so pointing it
+at the fine-tuned model requires the platform to expose that model to inference. Step 4b
+passes the `fine_tuned_model` name as the model; if your dev org hasn't wired fine-tuned
+models into the batch-inference enum yet, that call is rejected and the "after" number
+isn't reproducible until it lands. The training half and the baseline half are fully
+working today.
+
+## Notes
+
+- **Dev only.** Endpoints and model availability differ across environments.
+- **C2.6 is not fine-tunable** on dev (the `fine-tuning-newton` pipeline accepts only
+  C2.5.1 2b/8b). If your video workload needs C2.6, you can serve it but not fine-tune it.
+- Large JSONL (inline base64 video) should use the multipart presigned upload; the simple
+  `POST /v0.5/files` is fine for the frame-based training splits in this example.

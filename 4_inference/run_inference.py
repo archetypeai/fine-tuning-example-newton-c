@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Run fusion (Newton C) video classification as a JOS batch inference job.
+
+Both the baseline (base C model) and the fine-tuned run use the same JOS batch
+pipeline `activity-detection` — they differ only in which model it points at:
+
+    --baseline            base model_variant (the "before")
+    (default)             the fine-tuned model from 3_fine_tune (the "after")
+
+It builds an InferenceRecord JSONL from the test clips (closed-set: the prompt
+lists the candidate action labels), uploads it, runs the job, and saves the job id
++ the per-record ground-truth labels for 5_evaluate.
+
+Usage:
+    python 4_inference/run_inference.py --baseline
+    python 4_inference/run_inference.py            # uses dataset/fine_tuned_model.txt
+    python 4_inference/run_inference.py --model "<fine_tuned_model_name>"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+import jos
+from frames import encode_jpeg_base64, sample_frames
+
+DATA_DIR = REPO / "dataset"
+SRC = REPO / "data" / "UCF101_subset"
+BASE_VARIANT_DEFAULT = "newton/c:2.5.1-8b-base"
+SYSTEM = "You are a video action-recognition assistant."
+
+
+def build_eval_records(classes: list[str], per_class: int, n_frames: int, max_side: int):
+    """Return (records, labels): InferenceRecord dicts + their ground-truth labels."""
+    options = ", ".join(classes)
+    prompt = (f"What action is the person performing in this video? "
+              f"Answer with exactly one of these labels: {options}.")
+    records, labels = [], []
+    for cls in classes:
+        for clip in sorted((SRC / "test" / cls).glob("*.mp4"))[:per_class]:
+            inputs = [{"type": "image", "format": "base64",
+                       "data": encode_jpeg_base64(fr, max_side=max_side)}
+                      for fr in sample_frames(clip, n_frames)]
+            records.append({"system": SYSTEM, "prompt": prompt, "inputs": inputs})
+            labels.append(cls)
+    return records, labels
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--baseline", action="store_true", help="run the base model instead of the fine-tuned one")
+    p.add_argument("--model", default=None, help="explicit model id/variant to run")
+    p.add_argument("--base-variant", default=BASE_VARIANT_DEFAULT)
+    p.add_argument("--classes", type=int, default=3)
+    p.add_argument("--per-class", type=int, default=4)
+    p.add_argument("--n-frames", type=int, default=8)
+    p.add_argument("--max-side", type=int, default=448)
+    p.add_argument("--no-watch", action="store_true")
+    args = p.parse_args()
+
+    # Pick the model: base variant for baseline, else the fine-tuned model.
+    if args.baseline:
+        model = args.base_variant
+    elif args.model:
+        model = args.model
+    else:
+        ftm = DATA_DIR / "fine_tuned_model.txt"
+        if not ftm.exists():
+            raise SystemExit("No dataset/fine_tuned_model.txt — run 3_fine_tune first, or pass --model / --baseline.")
+        model = ftm.read_text().strip()
+
+    classes = sorted([d.name for d in (SRC / "test").iterdir() if d.is_dir()])[:args.classes]
+    records, labels = build_eval_records(classes, args.per_class, args.n_frames, args.max_side)
+    tag = "baseline" if args.baseline else "finetuned"
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    eval_path = DATA_DIR / f"eval_infer_{tag}.jsonl"
+    with eval_path.open("w") as f:
+        for r in records:
+            f.write(json.dumps(r) + "\n")
+    (DATA_DIR / f"eval_labels_{tag}.json").write_text(json.dumps(labels))
+    print(f"Built {len(records)} eval records ({len(classes)} classes) -> {eval_path.name}")
+
+    from atai_ft import upload_file  # reuse the same /v0.5/files upload helper
+    file_id = upload_file(eval_path, upload_name=f"fusion_eval_infer_{tag}.jsonl")
+    print(f"Uploaded eval file_id={file_id}")
+
+    payload = {
+        "name": f"fusion-activity-{tag}",
+        "pipeline_type": "batch",
+        "pipeline_key": "activity-detection",
+        "inputs": {"worker.data": [{"file_id": file_id}]},
+        "parameters": {"worker": {"parallelism": 1, "config": {
+            "model_variant": model,
+            # deterministic decoding for a stable eval
+            "generation": {"do_sample": False, "max_new_tokens": 64},
+        }}},
+    }
+    print(f"Creating activity-detection job (model={model}) ...")
+    job = jos.create_job(payload)
+    job_id = job["id"]
+    (DATA_DIR / f"{tag}_job_id.txt").write_text(job_id)
+    print(f"  job_id={job_id}  status={job.get('status')}")
+
+    if args.no_watch:
+        return
+    status = jos.watch(job_id)
+    print(f"\nFinished: {status}")
+    if status == "COMPLETED":
+        print(f"Next: python 5_evaluate/evaluate_results.py --{tag}")
+
+
+if __name__ == "__main__":
+    main()
