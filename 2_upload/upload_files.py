@@ -11,6 +11,7 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -20,6 +21,13 @@ import atai_ft
 
 REPO = Path(__file__).resolve().parent.parent
 DATA_DIR = REPO / "dataset"
+
+
+def content_tag(path: Path) -> str:
+    """Short hash of file content. Platform file_ids are immutable, so we version
+    by content: changed data -> new id (uploads), identical data -> same id (reused)."""
+    h = hashlib.sha1(path.read_bytes()).hexdigest()[:8]
+    return h
 
 
 def main() -> None:
@@ -33,8 +41,9 @@ def main() -> None:
     file_ids: dict[str, str] = {}
     print(f"Uploading {len(paths)} file(s) ...")
     for p in paths:
-        # Prefix keeps split files from colliding server-side; ids are filename-style.
-        upload_name = f"fusion_{p.stem}.jsonl"
+        # Name = split + content hash, so re-uploading changed data lands under a
+        # fresh immutable id (platform file_ids can't be overwritten).
+        upload_name = f"fusion_{p.stem}_{content_tag(p)}.jsonl"
         fid = atai_ft.upload_file(p, upload_name=upload_name)
         file_ids[p.stem] = fid
         print(f"  {p.name} -> {fid}")

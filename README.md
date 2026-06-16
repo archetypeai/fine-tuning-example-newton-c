@@ -87,17 +87,43 @@ Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>
   `image` frames or a whole `video` (base64); the pipeline samples frames internally
   (`max_video_frames`). Output rows are `{"line_index", "prediction"}`.
 
+## Splits
+
+Uses the **whole** UCF101-subset (10 classes) — not a sub-sample. Conventions
+(mirroring the base repo):
+
+- **`train/`** (~30 clips/class) — only used for fine-tune training.
+- **`val/`** — used during development to pick the best fine-tune checkpoint.
+- **`test/`** (~7 clips/class) — touched once at the end for the headline number
+  (base *and* fine-tuned).
+
+## Evaluation (three modes)
+
+Following the base repo, score the test set three ways:
+
+| Mode | Prompt | Scoring | Command |
+|---|---|---|---|
+| **Closed-set, strict** | lists the 10 candidate labels | substring match | `run_inference.py [--baseline]` → `evaluate_results.py` |
+| **Open-ended, strict** | no labels ("what action?") | substring match | `run_inference.py --open-ended [--baseline]` → `evaluate_results.py` |
+| **Open-ended, LLM-judged** | no labels | **Claude Opus 4.8** judges semantic match | …then `llm_judge.py` |
+
+Closed-set is the headline recognition number; the open-ended gap measures how much of
+that score is *vocabulary* vs *recognition*. The LLM judge recovers credit for correct
+paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
+`ApplyEyeMakeup`).
+
 ## Results
 
-On the held-out test clips, scored through `activity-detection`:
+On the held-out test set, base C2.5.1-8b vs. the LoRA fine-tune:
 
-| Model | Accuracy |
-|---|---|
-| **Baseline** (`newton/c:2.5.1-8b-base`) | _(run step 4a)_ |
-| **Fine-tuned** (LoRA on UCF101) | _(run step 4b — see the serving note below)_ |
+| Mode | Baseline | Fine-tuned |
+|---|---|---|
+| Closed-set, strict | _(run 4a + 5)_ | _(run 4b + 5)_ |
+| Open-ended, strict | _(run 4a --open-ended + 5)_ | _(run 4b --open-ended + 5)_ |
+| Open-ended, LLM-judged | _(+ llm_judge.py)_ | _(+ llm_judge.py)_ |
 
-(The baseline pipeline is verified end-to-end; on a 3-class smoke set the base model
-scored 3/3. Fill this table from your own run.)
+(The baseline + eval pipeline is verified end-to-end; on a 3-class smoke set the base
+model scored 3/3 closed-set. Fill this table from your own full run.)
 
 ## Known open item: serving the fine-tuned model
 

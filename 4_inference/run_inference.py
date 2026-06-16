@@ -35,14 +35,21 @@ BASE_VARIANT_DEFAULT = "newton/c:2.5.1-8b-base"
 SYSTEM = "You are a video action-recognition assistant."
 
 
-def build_eval_records(classes: list[str], per_class: int, n_frames: int, max_side: int):
+def build_eval_records(classes: list[str], per_class: int, n_frames: int, max_side: int,
+                       open_ended: bool = False):
     """Return (records, labels): InferenceRecord dicts + their ground-truth labels."""
-    options = ", ".join(classes)
-    prompt = (f"What action is the person performing in this video? "
-              f"Answer with exactly one of these labels: {options}.")
+    if open_ended:
+        prompt = "What action is the person performing in this video? Answer with the action name."
+    else:
+        options = ", ".join(classes)
+        prompt = ("What action is the person performing in this video? "
+                  f"Answer with exactly one of these labels: {options}.")
     records, labels = [], []
     for cls in classes:
-        for clip in sorted((SRC / "test" / cls).glob("*.mp4"))[:per_class]:
+        clips = sorted((SRC / "test" / cls).glob("*.mp4"))
+        if per_class > 0:
+            clips = clips[:per_class]
+        for clip in clips:
             inputs = [{"type": "image", "format": "base64",
                        "data": encode_jpeg_base64(fr, max_side=max_side)}
                       for fr in sample_frames(clip, n_frames)]
@@ -56,8 +63,10 @@ def main() -> None:
     p.add_argument("--baseline", action="store_true", help="run the base model instead of the fine-tuned one")
     p.add_argument("--model", default=None, help="explicit model id/variant to run")
     p.add_argument("--base-variant", default=BASE_VARIANT_DEFAULT)
-    p.add_argument("--classes", type=int, default=3)
-    p.add_argument("--per-class", type=int, default=4)
+    p.add_argument("--open-ended", action="store_true",
+                   help="don't list candidate labels in the prompt (for open-ended + LLM-judge scoring)")
+    p.add_argument("--classes", type=int, default=10, help="number of action classes")
+    p.add_argument("--per-class", type=int, default=0, help="test clips/class (0 = all)")
     p.add_argument("--n-frames", type=int, default=8)
     p.add_argument("--max-side", type=int, default=448)
     p.add_argument("--no-watch", action="store_true")
@@ -75,7 +84,8 @@ def main() -> None:
         model = ftm.read_text().strip()
 
     classes = sorted([d.name for d in (SRC / "test").iterdir() if d.is_dir()])[:args.classes]
-    records, labels = build_eval_records(classes, args.per_class, args.n_frames, args.max_side)
+    records, labels = build_eval_records(classes, args.per_class, args.n_frames, args.max_side,
+                                         open_ended=args.open_ended)
     tag = "baseline" if args.baseline else "finetuned"
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     eval_path = DATA_DIR / f"eval_infer_{tag}.jsonl"

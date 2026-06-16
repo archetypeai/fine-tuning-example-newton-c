@@ -18,10 +18,11 @@ an OpenAI-style chat record:
         {"role": "assistant", "content": "<label>"}
     ]}
 
-Three disjoint splits are carved from UCF101's train/val/test:
-  - train : fine-tune training set
-  - eval  : validation during training (overfitting signal)
-  - test  : held out for the final accuracy comparison
+Split conventions (mirrors the base repo):
+  - train/ : only used for fine-tune training
+  - val/   : used during development to pick the best fine-tune checkpoint
+  - test/  : touched once at the end to produce the headline number for both
+             the base and the fine-tuned model
 
 Path A (default): clips already under data/UCF101_subset/ (committed/copied).
 Path B (regenerate): see 1_prepare_data/ucf101_dataset.py + convert_avi_to_mp4.py.
@@ -64,8 +65,10 @@ def make_record(video_path: Path, label: str, n_frames: int, max_side: int) -> d
 def collect(src: Path, split: str, classes: list[str], per_class: int) -> list[tuple[Path, str]]:
     rows: list[tuple[Path, str]] = []
     for cls in classes:
-        for clip in sorted((src / split / cls).glob("*.mp4"))[:per_class]:
-            rows.append((clip, cls))
+        clips = sorted((src / split / cls).glob("*.mp4"))
+        if per_class > 0:
+            clips = clips[:per_class]
+        rows.extend((clip, cls) for clip in clips)
     return rows
 
 
@@ -80,10 +83,10 @@ def write_jsonl(rows: list[tuple[Path, str]], out: Path, n_frames: int, max_side
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--src", type=Path, default=DEFAULT_SRC)
-    p.add_argument("--classes", type=int, default=3, help="number of action classes")
-    p.add_argument("--train-per-class", type=int, default=4)
-    p.add_argument("--eval-per-class", type=int, default=2)
-    p.add_argument("--test-per-class", type=int, default=0, help="0 = skip the test split")
+    p.add_argument("--classes", type=int, default=10, help="number of action classes (UCF101 subset has 10)")
+    p.add_argument("--train-per-class", type=int, default=0, help="clips/class from train/ (0 = all available)")
+    p.add_argument("--eval-per-class", type=int, default=0, help="clips/class from val/ (0 = all available)")
+    p.add_argument("--test-per-class", type=int, default=0, help="clips/class from test/ (0 = skip the test split)")
     p.add_argument("--n-frames", type=int, default=8)
     p.add_argument("--max-side", type=int, default=448)
     args = p.parse_args()

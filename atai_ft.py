@@ -59,18 +59,48 @@ def dotenv_get(key: str, default: str | None = None) -> str | None:
 
 
 def upload_file(path: str | Path, upload_name: str | None = None) -> str:
-    """Upload one file via POST /v0.5/files. Returns the file_id."""
+    """Upload one file and return its file_id.
+
+    Uses the 3-step multipart-presigned flow (/files/uploads/initiate|part|complete),
+    which accepts application/x-ndjson and handles large JSONL (inline base64 frames
+    grow fast). The simple POST /v0.5/files rejects x-ndjson at the multipart validator.
+    """
     base, headers = config()
     p = Path(path)
     name = upload_name or p.name
-    with p.open("rb") as f:
-        # JSONL: leave content-type unset (an explicit x-ndjson trips a declare/sniff mismatch).
-        r = requests.post(f"{base}/v0.5/files", headers=headers,
-                          files={"file": (name, f)}, timeout=600)
-    if not r.ok:
-        raise requests.HTTPError(f"upload {name} failed [{r.status_code}]: {r.text[:500]}", response=r)
-    data = r.json()
-    return data.get("file_id") or data.get("file_uid") or data.get("id") or name
+    size = p.stat().st_size
+    jh = {**headers, "Content-Type": "application/json"}
+
+    init = requests.post(f"{base}/v0.5/files/uploads/initiate", headers=jh,
+                         json={"filename": name, "file_type": "application/x-ndjson", "num_bytes": size},
+                         timeout=60)
+    if init.status_code == 409:
+        return name  # already uploaded under this name — reuse it
+    if not init.ok:
+        raise requests.HTTPError(f"initiate {name} failed [{init.status_code}]: {init.text[:500]}", response=init)
+    body = init.json()
+    upload_id, parts = body["upload_id"], body["parts"]
+
+    completed = []
+    try:
+        with p.open("rb") as f:
+            for part in parts:
+                f.seek(part["offset"])
+                chunk = f.read(part["length"])
+                put = requests.put(part["url"], data=chunk, headers={"Content-Length": str(len(chunk))}, timeout=600)
+                put.raise_for_status()
+                completed.append({"part_number": part["part_number"],
+                                  "part_token": put.headers.get("ETag", "").strip('"')})
+    except Exception:
+        requests.post(f"{base}/v0.5/files/uploads/{upload_id}/abort", headers=headers, timeout=30)
+        raise
+
+    done = requests.post(f"{base}/v0.5/files/uploads/{upload_id}/complete", headers=jh,
+                        json={"parts": completed}, timeout=120)
+    if not done.ok:
+        raise requests.HTTPError(f"complete {name} failed [{done.status_code}]: {done.text[:500]}", response=done)
+    data = done.json()
+    return data.get("file_id") or data.get("file_name") or name
 
 
 def newton_file(file_id: str) -> dict:
