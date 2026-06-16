@@ -173,6 +173,26 @@ you'd want thousands per class, more frames, and a tuned schedule (the worker's 
 and end-to-end (train → checkpoint → serve via `config.checkpoint_id` → eval) — it also
 shows what "not enough data" looks like.
 
+Per-class, baseline → fine-tuned (from `summarize.py --compare`) — every cell is unchanged:
+
+| Class | Closed-set (base → FT) | Open-ended LLM-judged (base → FT) |
+|---|---|---|
+| ApplyEyeMakeup | 6/6 → 6/6 | 6/6 → 6/6 |
+| ApplyLipstick | 4/4 → 4/4 | 4/4 → 4/4 |
+| Archery | 7/7 → 7/7 | 7/7 → 7/7 |
+| BabyCrawling | 9/9 → 9/9 | 9/9 → 9/9 |
+| BalanceBeam | 4/4 → 4/4 | 2/4 → 2/4 |
+| BandMarching | 9/9 → 9/9 | 8/9 → 8/9 |
+| BaseballPitch | 10/10 → 10/10 | 10/10 → 10/10 |
+| Basketball | 11/11 → 11/11 | 11/11 → 11/11 |
+| BasketballDunk | 1/6 → 1/6 | 4/6 → 4/6 |
+| BenchPress | 9/9 → 9/9 | 9/9 → 9/9 |
+
+```
+Closed-set         : base 70/75 (93.3%) → FT 70/75 (93.3%)  Δ +0.0%
+Open-ended (judged): base 70/75 (93.3%) → FT 70/75 (93.3%)  Δ +0.0%
+```
+
 For the *baseline*, the same headline both ways hides a more interesting structure — the
 failures are in **different classes** per mode:
 
