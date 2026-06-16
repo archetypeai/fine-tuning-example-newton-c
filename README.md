@@ -139,16 +139,44 @@ paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
 
 ## Results
 
-On the held-out test set, base C2.5.1-8b vs. the LoRA fine-tune:
+### Baseline (base `newton/c:2.5.1-8b-base`, no fine-tuning)
+
+Held-out test set (75 clips, 10 classes):
 
 | Mode | Baseline | Fine-tuned |
 |---|---|---|
-| Closed-set, strict | _(run 4a + 5)_ | _(run 4b + 5)_ |
-| Open-ended, strict | _(run 4a --open-ended + 5)_ | _(run 4b --open-ended + 5)_ |
-| Open-ended, LLM-judged | _(+ llm_judge.py)_ | _(+ llm_judge.py)_ |
+| Closed-set, strict (substring) | **70 / 75 = 93.3%** | _(pending — see serving note)_ |
+| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | _(pending)_ |
 
-(The baseline + eval pipeline is verified end-to-end; on a 3-class smoke set the base
-model scored 3/3 closed-set. Fill this table from your own full run.)
+Same headline both ways — but **the failures are in different classes**, which is the
+interesting part.
+
+**Per-class breakdown (baseline):**
+
+| Class | Closed-set | Open-ended (LLM-judged) | Notes |
+|---|---|---|---|
+| ApplyEyeMakeup | 6 / 6 (100%) | 6 / 6 (100%) | judge credits "applying eyeshadow/eyeliner" |
+| ApplyLipstick | 4 / 4 (100%) | 4 / 4 (100%) | — |
+| Archery | 7 / 7 (100%) | 7 / 7 (100%) | — |
+| BabyCrawling | 9 / 9 (100%) | 9 / 9 (100%) | judge credits "crawling" |
+| BalanceBeam | 4 / 4 (100%) | 2 / 4 (50%) | open-ended confuses beam with "vault" |
+| BandMarching | 9 / 9 (100%) | 8 / 9 (89%) | one open-ended answer was "dancing" |
+| BaseballPitch | 10 / 10 (100%) | 10 / 10 (100%) | judge credits "pitching" |
+| Basketball | 11 / 11 (100%) | 11 / 11 (100%) | — |
+| **BasketballDunk** | **1 / 6 (17%)** | **4 / 6 (67%)** | closed-set collapses dunks → "Basketball" |
+| BenchPress | 9 / 9 (100%) | 9 / 9 (100%) | judge credits "bench press" |
+
+**The closed-vs-open story.** Closed-set's only systematic failure is `BasketballDunk`
+(**1/6**): given the label list, the model picks the more common **Basketball** for dunk
+clips. Open-ended *recovers* most of these (**4/6**) — unconstrained, the model freely
+says "dunk"/"dunking". So **the label list paradoxically suppresses the finer subclass.**
+(Open-ended introduces its own errors instead — `BalanceBeam`→"vault", one
+`BandMarching`→"dancing" — which is why both modes net to 93.3%.)
+
+**Fine-tuning target to watch:** `BasketballDunk`. It's the one class the base model
+systematically gets wrong closed-set (the granularity/vocabulary gap) — exactly what a
+fine-tune on labeled dunk clips should be able to fix. The fine-tuned column above is
+pending the serving question below.
 
 ## Known open item: serving the fine-tuned model
 
