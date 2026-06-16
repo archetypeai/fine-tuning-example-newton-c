@@ -64,7 +64,7 @@ once for the base model, once for the fine-tuned model.
 | 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` (or `evaluate_results.py` / `llm_judge.py` `--baseline`) | Per-class table: closed-set vs open-ended (LLM-judged, Opus 4.8) |
 | 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
-| 7. Compare | `python 5_evaluate/evaluate_results.py --compare` (+ `summarize.py --finetuned`) | Baseline vs fine-tuned + delta |
+| 7. Compare | `python 5_evaluate/summarize.py --compare` (closed + open-judged, per class) · or `evaluate_results.py --compare` (closed-set delta only) | Baseline vs fine-tuned |
 
 > The run-order numbers above don't match the directory numbers, by design: there are
 > five code modules (`1_prepare_data` … `5_evaluate`) but seven run-steps, because

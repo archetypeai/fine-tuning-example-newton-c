@@ -10,6 +10,7 @@ Prereqs — run both inference jobs and let them reach COMPLETED:
     python 4_inference/run_inference.py --baseline --open-ended
 Then:
     python 5_evaluate/summarize.py --baseline        # or --finetuned
+    python 5_evaluate/summarize.py --compare         # baseline vs fine-tuned, both modes
 
 Notes are left as "—" placeholders — that column is manual qualitative analysis.
 """
@@ -69,8 +70,45 @@ def _cell(correct: int, total: int) -> str:
     return f"{correct} / {total} ({correct/total:.0%})" if total else "—"
 
 
+def _pair(ok_a: dict, tot_a: dict, ok_b: dict, tot_b: dict, c: str) -> str:
+    """`b/t → b/t` cell comparing baseline (a) to fine-tuned (b) for one class."""
+    a = f"{ok_a.get(c,0)}/{tot_a.get(c,0)}"
+    b = f"{ok_b.get(c,0)}/{tot_b.get(c,0)}"
+    return f"{a} → {b}"
+
+
+def compare() -> None:
+    """Baseline vs fine-tuned, both modes, per class — one table."""
+    print("Closed-set scoring (baseline, finetuned) ...")
+    classes, bc_ok, bc_tot = closed_per_class("baseline")
+    _,       fc_ok, fc_tot = closed_per_class("finetuned")
+    print("Open-ended LLM-judged scoring (baseline_open, finetuned_open) — Claude Opus 4.8, ~150 calls ...")
+    _, bj_ok, bj_tot = judged_per_class("baseline_open")
+    _, fj_ok, fj_tot = judged_per_class("finetuned_open")
+
+    print("\n## Per-class breakdown — baseline → fine-tuned\n")
+    print("| Class | Closed-set (base → FT) | Open-ended LLM-judged (base → FT) |")
+    print("|---|---|---|")
+    for c in classes:
+        print(f"| {c} | {_pair(bc_ok,bc_tot,fc_ok,fc_tot,c)} | {_pair(bj_ok,bj_tot,fj_ok,fj_tot,c)} |")
+
+    def line(label, a_ok, a_tot, b_ok, b_tot):
+        an, bn = sum(a_tot.values()), sum(b_tot.values())
+        a, b = sum(a_ok.values()), sum(b_ok.values())
+        d = (b/bn - a/an) if an and bn else 0.0
+        print(f"{label}: base {a}/{an} ({a/an:.1%}) → FT {b}/{bn} ({b/bn:.1%})  Δ {d:+.1%}")
+    print()
+    line("Closed-set            ", bc_ok, bc_tot, fc_ok, fc_tot)
+    line("Open-ended (judged)   ", bj_ok, bj_tot, fj_ok, fj_tot)
+
+
 def main() -> None:
     args = sys.argv[1:]
+
+    if "--compare" in args:
+        compare()
+        return
+
     model = "finetuned" if "--finetuned" in args else "baseline"
 
     print(f"Closed-set scoring ({model}) ...")
