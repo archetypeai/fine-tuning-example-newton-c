@@ -154,11 +154,21 @@ Held-out test set (75 clips, 10 classes):
 
 | Mode | Baseline | Fine-tuned |
 |---|---|---|
-| Closed-set, strict (substring) | **70 / 75 = 93.3%** | _(run step 6 + 7)_ |
-| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | _(run step 6 + 7)_ |
+| Closed-set, strict (substring) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
+| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
 
-Same headline both ways — but **the failures are in different classes**, which is the
-interesting part.
+**Fine-tuning produced no measurable change** at this demo scale — not just the same
+totals, but the **same per-class counts in both modes** (e.g. `BasketballDunk` closed
+**1/6**, open **4/6** — unchanged). The 300-clip set over-trained to ~56 epochs yielded a
+LoRA adapter that, under greedy decoding, reproduces the base model's predictions. This
+mirrors the base repo's conclusion: a few hundred clips isn't enough to move the metric —
+you'd want thousands per class, more frames, and a tuned schedule (the worker's fixed
+`max_steps=1024` over-trains small sets). The value here is that the **full loop is real**
+and end-to-end (train → checkpoint → serve via `config.checkpoint_id` → eval) — it also
+shows what "not enough data" looks like.
+
+For the *baseline*, the same headline both ways hides a more interesting structure — the
+failures are in **different classes** per mode:
 
 **Per-class breakdown (baseline):**
 
