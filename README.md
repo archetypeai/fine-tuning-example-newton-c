@@ -52,27 +52,36 @@ baseline inference is pinned to the same base, so the before/after is apples-to-
 
 ## Pipeline at a glance
 
+The flow is **baseline-first**: establish the "before" number, fine-tune, then measure
+the "after". Inference (step 3/6) and evaluation (step 4/7) reuse the same scripts —
+once for the base model, once for the fine-tuned model.
+
 | Step | Command | What it does |
 |------|---------|--------------|
 | 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
-| 3. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
-| 4. Inference | `python 4_inference/run_inference.py [--baseline] [--open-ended]` | Classify the test set via JOS batch (`activity-detection`). `--baseline` = base model (omit = fine-tuned); `--open-ended` = drop the candidate-label list from the prompt |
-| 5. Score | `python 5_evaluate/evaluate_results.py --baseline` \| `--finetuned` \| `--compare` | Accuracy + per-class P/R/F1 (substring match) |
-| 6. LLM judge | `python 5_evaluate/llm_judge.py --baseline` \| `--finetuned` | Re-score the **open-ended** predictions with Claude Opus 4.8 (semantic) |
-| 7. Summarize | `python 5_evaluate/summarize.py --baseline` \| `--finetuned` | Per-class table: closed-set vs open-ended (LLM-judged) |
+| 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
+| 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` (or `evaluate_results.py` / `llm_judge.py` `--baseline`) | Per-class table: closed-set vs open-ended (LLM-judged, Opus 4.8) |
+| 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
+| 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
+| 7. Compare | `python 5_evaluate/evaluate_results.py --compare` (+ `summarize.py --finetuned`) | Baseline vs fine-tuned + delta |
+
+> The run-order numbers above don't match the directory numbers, by design: there are
+> five code modules (`1_prepare_data` … `5_evaluate`) but seven run-steps, because
+> inference (`4_inference`) and evaluation (`5_evaluate`) each run twice — before and
+> after the fine-tune.
 
 Notes:
+- **`--baseline` and `--open-ended` are independent toggles** on `run_inference.py`. The
+  four combinations (closed/open × base/fine-tuned) each produce their own job-id and
+  label files. Closed-set is scored by substring; open-ended is scored by the LLM judge.
 - **Score only after the inference job reaches `COMPLETED`** — a still-`RUNNING` job
   returns partial/zero outputs.
-- **`--baseline` and `--open-ended` are independent toggles.** The four combinations
-  produce four runs (closed/open × base/fine-tuned), each with its own job-id and label
-  files. Step 5 scores closed-set (substring); steps 6–7 use the open-ended run.
-- **`summarize.py` needs both runs for a model** — closed-set (`run_inference --baseline`)
-  *and* open-ended (`run_inference --baseline --open-ended`) — then merges them per class.
-- **You don't have to wait for both models to score.** Run `--baseline` for the "before"
-  as soon as step 4 (baseline) completes; `--finetuned` after the fine-tuned run; `--compare`
-  once both exist.
+- **`summarize.py` needs both runs for a model** — closed-set *and* open-ended — then
+  merges them into one per-class table. `evaluate_results.py` (free, closed-set only) and
+  `llm_judge.py` (per-clip reasons) are the standalone variants.
+- **`--compare` needs both models scored.** You get the baseline number after step 4,
+  long before the fine-tune finishes.
 
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
