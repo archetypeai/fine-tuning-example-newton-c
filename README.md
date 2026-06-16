@@ -227,18 +227,44 @@ running steps 5–7; serving uses `config.checkpoint_id` (see below).
 
 The fine-tune produces a **checkpoint** (`ckp_…`). To serve it for batch inference, run
 the **base** variant and pass the checkpoint via **`config.checkpoint_id`** — the
-`activity-detection` worker merges the LoRA adapter onto the base model:
+`activity-detection` worker merges the LoRA adapter onto the base model. Full request:
 
 ```json
-"parameters": { "worker": { "config": {
-  "model_variant": "newton/c:2.5.1-8b-base",
-  "checkpoint_id":  "ckp_…"
-}}}
+POST /v0.5/batch/jobs
+{
+  "name": "fusion-finetuned-inference",
+  "pipeline_type": "batch",
+  "pipeline_key": "activity-detection",
+  "inputs": {
+    "worker.data": [
+      { "file_id": "fusion_eval_infer_finetuned_c054a1fb.jsonl" }
+    ]
+  },
+  "parameters": {
+    "worker": {
+      "parallelism": 1,
+      "config": {
+        "model_variant": "newton/c:2.5.1-8b-base",
+        "checkpoint_id":  "ckp_1sxcb0jmgc8y5az5d27zr7tnkg",
+        "generation": { "do_sample": false, "max_new_tokens": 64 }
+      }
+    }
+  }
+}
 ```
 
-That's the only difference from a baseline job (which omits `checkpoint_id`).
-`run_inference.py` does this automatically: with no `--baseline`, it reads
-`dataset/checkpoint_id.txt` (written by step 5) and attaches it.
+The **only** difference from a baseline job is the added `config.checkpoint_id`:
+
+```diff
+  "config": {
+    "model_variant": "newton/c:2.5.1-8b-base",
++   "checkpoint_id":  "ckp_1sxcb0jmgc8y5az5d27zr7tnkg",
+    "generation": { "do_sample": false, "max_new_tokens": 64 }
+  }
+```
+
+`run_inference.py` builds this automatically: with no `--baseline`, it reads
+`dataset/checkpoint_id.txt` (written by step 5) and attaches it as `checkpoint_id`.
 
 **Picking the checkpoint.** A fine-tune may save several checkpoints (one per
 `save_steps`), each with `val/` metrics. `create_fine_tune_job.py` keeps the one with the
