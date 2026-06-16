@@ -103,6 +103,18 @@ Uses the **whole** UCF101-subset (10 classes) — not a sub-sample. Conventions
 - **`test/`** (~7 clips/class) — touched once at the end for the headline number
   (base *and* fine-tuned).
 
+How each split maps to a local file and the step that consumes it:
+
+| UCF101 dir | → local file | → used by | Role |
+|---|---|---|---|
+| `train/` (300 clips) | `dataset/train.jsonl` | step 3 `training_files` | fine-tune training |
+| `val/` (30 clips) | `dataset/`**`eval`**`.jsonl` | step 3 `validation_files` | checkpoint selection |
+| `test/` (75 clips) | `dataset/`**`eval_infer`**`_baseline.jsonl` | step 4 inference | the headline number |
+
+> ⚠️ "eval" appears in two unrelated filenames: `dataset/eval.jsonl` comes from
+> **`val/`** and is the fine-tune's *validation* set (not the test set), while
+> `dataset/eval_infer_*.jsonl` comes from **`test/`** and is the final scoring set.
+
 ## Evaluation (three modes)
 
 Following the base repo, score the test set three ways:
