@@ -83,6 +83,12 @@ Notes:
 - **`--compare` needs both models scored.** You get the baseline number after step 4,
   long before the fine-tune finishes.
 
+`summarize.py --compare` caveats:
+- Needs **all four** jobs `COMPLETED` (baseline + fine-tuned × closed + open).
+- It **re-judges both open runs** → ~150 Opus 4.8 calls (~$0.14). It's the one-shot
+  before/after view; if you've already eyeballed `summarize --baseline` vs `--finetuned`,
+  you don't strictly need it.
+
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
 
