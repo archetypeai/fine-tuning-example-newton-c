@@ -114,13 +114,16 @@ def main() -> None:
         # deterministic decoding for a stable eval
         "generation": {"do_sample": False, "max_new_tokens": 64},
     }
+    # The fine-tuned LoRA is attached on the worker.checkpoint PORT (not config) —
+    # the worker merges its adapter onto the base. `kind` is required on inputs.
+    inputs = {"worker.data": [{"kind": "file", "file_id": file_id}]}
     if checkpoint_id:
-        config["checkpoint_id"] = checkpoint_id   # serve the fine-tuned LoRA on the base
+        inputs["worker.checkpoint"] = [{"kind": "checkpoint", "checkpoint_id": checkpoint_id}]
     payload = {
         "name": f"fusion-activity-{tag}",
         "pipeline_type": "batch",
         "pipeline_key": "activity-detection",
-        "inputs": {"worker.data": [{"file_id": file_id}]},
+        "inputs": inputs,
         "parameters": {"worker": {"parallelism": 1, "config": config}},
     }
     print(f"Creating activity-detection job (model_variant={model_variant}"

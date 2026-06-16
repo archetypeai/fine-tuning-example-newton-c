@@ -163,15 +163,16 @@ Held-out test set (75 clips, 10 classes):
 | Closed-set, strict (substring) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
 | Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
 
-**Fine-tuning produced no measurable change** at this demo scale — not just the same
-totals, but the **same per-class counts in both modes** (e.g. `BasketballDunk` closed
-**1/6**, open **4/6** — unchanged). The 300-clip set over-trained to ~56 epochs yielded a
-LoRA adapter that, under greedy decoding, reproduces the base model's predictions. This
-mirrors the base repo's conclusion: a few hundred clips isn't enough to move the metric —
-you'd want thousands per class, more frames, and a tuned schedule (the worker's fixed
-`max_steps=1024` over-trains small sets). The value here is that the **full loop is real**
-and end-to-end (train → checkpoint → serve via `config.checkpoint_id` → eval) — it also
-shows what "not enough data" looks like.
+**Fine-tuning produced no measurable change** — same totals *and* the **same per-class
+counts in both modes** (e.g. `BasketballDunk` closed **1/6**, open **4/6** — unchanged).
+But the cause is **not** the fine-tune quality: the served checkpoint produces
+**byte-identical predictions to base even on its own training clips** (verified — see the
+serving note below). So the model isn't actually applying the adapter at inference; this
+is a serving/checkpoint open item under platform investigation, **not** evidence about
+data scale. The flat numbers below are real but say nothing yet about whether fine-tuning
+*would* help — we can't tell until the checkpoint takes effect at serve time. What the
+example *does* prove end-to-end: data prep → fine-tune (real checkpoint) → baseline eval
+(the 93.3% "before") → the full serving/eval/compare plumbing.
 
 Per-class, baseline → fine-tuned (from `summarize.py --compare`) — every cell is unchanged:
 
@@ -226,8 +227,9 @@ running steps 5–7; serving uses `config.checkpoint_id` (see below).
 ## Serving the fine-tuned model (how the "after" works)
 
 The fine-tune produces a **checkpoint** (`ckp_…`). To serve it for batch inference, run
-the **base** variant and pass the checkpoint via **`config.checkpoint_id`** — the
-`activity-detection` worker merges the LoRA adapter onto the base model. Full request:
+the **base** `model_variant` and attach the checkpoint on the **`worker.checkpoint` input
+port** — the `activity-detection` worker merges the LoRA adapter onto the base model.
+Full request:
 
 ```json
 POST /v0.5/batch/jobs
@@ -236,16 +238,14 @@ POST /v0.5/batch/jobs
   "pipeline_type": "batch",
   "pipeline_key": "activity-detection",
   "inputs": {
-    "worker.data": [
-      { "file_id": "fusion_eval_infer_finetuned_c054a1fb.jsonl" }
-    ]
+    "worker.data":       [ { "kind": "file",       "file_id": "fusion_eval_infer_finetuned_c054a1fb.jsonl" } ],
+    "worker.checkpoint": [ { "kind": "checkpoint", "checkpoint_id": "ckp_1sxcb0jmgc8y5az5d27zr7tnkg" } ]
   },
   "parameters": {
     "worker": {
       "parallelism": 1,
       "config": {
         "model_variant": "newton/c:2.5.1-8b-base",
-        "checkpoint_id":  "ckp_1sxcb0jmgc8y5az5d27zr7tnkg",
         "generation": { "do_sample": false, "max_new_tokens": 64 }
       }
     }
@@ -253,18 +253,18 @@ POST /v0.5/batch/jobs
 }
 ```
 
-The **only** difference from a baseline job is the added `config.checkpoint_id`:
+The **only** difference from a baseline job is the added `worker.checkpoint` input
+(`model_variant` stays the base):
 
 ```diff
-  "config": {
-    "model_variant": "newton/c:2.5.1-8b-base",
-+   "checkpoint_id":  "ckp_1sxcb0jmgc8y5az5d27zr7tnkg",
-    "generation": { "do_sample": false, "max_new_tokens": 64 }
+  "inputs": {
+    "worker.data":       [ { "kind": "file", "file_id": "..." } ],
++   "worker.checkpoint": [ { "kind": "checkpoint", "checkpoint_id": "ckp_..." } ]
   }
 ```
 
 `run_inference.py` builds this automatically: with no `--baseline`, it reads
-`dataset/checkpoint_id.txt` (written by step 5) and attaches it as `checkpoint_id`.
+`dataset/checkpoint_id.txt` (written by step 5) and attaches it on `worker.checkpoint`.
 
 **Picking the checkpoint.** A fine-tune may save several checkpoints (one per
 `save_steps`), each with `val/` metrics. `create_fine_tune_job.py` keeps the one with the
@@ -272,15 +272,22 @@ The **only** difference from a baseline job is the added `config.checkpoint_id`:
 `dataset/checkpoint_id.txt`; override with `run_inference.py --checkpoint <ckp_id>`. (This
 demo's run produced a single checkpoint, so there's nothing to choose.)
 
-> Two gotchas seen on dev: (1) the checkpoint is attached as `config.checkpoint_id`, **not**
-> as a `model_variant` name (rejected by the base-only enum) nor via a `worker.checkpoint`
-> input port (not exposed by the resolvable pipeline version); (2) the job's
-> `fine_tuned_model` field stays `None` (the `promote` → `/v0.5/models` path is *Future
-> support*), so serving relies on the `ckp_…` id directly.
+> **⚠️ On dev today the fine-tuned checkpoint has no observable effect.** The job is
+> accepted and runs, but the served model returns **byte-identical predictions to the
+> base — even on its own training clips** (`BasketballDunk` training clips the model saw
+> 56× are still predicted "Basketball"). So either the LoRA adapter is a no-op or the
+> merge isn't taking effect at inference; it's under platform investigation. The serving
+> **format above is correct** (per platform guidance) — this is why the "after" numbers
+> match the baseline exactly.
+>
+> Wrong knobs we ruled out along the way: passing the checkpoint *name* as `model_variant`
+> (rejected by the base-only enum), and `config.checkpoint_id` (accepted but silently
+> ignored — it must be the `worker.checkpoint` **port**). The job's `fine_tuned_model`
+> field also stays `None` (the `promote` → `/v0.5/models` path is *Future support*).
 
-> Heavy over-training in this demo: with the full 300-clip train set and the worker's fixed
-> `max_steps=1024`, the checkpoint ran **~56 epochs** (eval_loss ~1.21). The canonical API
-> exposes `n_epochs` but not `max_steps`, so small datasets over-train — worth tuning.
+> Contributing factor: the worker's fixed `max_steps=1024` over-trained this 300-clip set
+> to **~56 epochs** (eval_loss ~1.21). The canonical API exposes `n_epochs` but not
+> `max_steps`, so small datasets over-train — worth tuning once serving is confirmed.
 
 ## Notes
 
