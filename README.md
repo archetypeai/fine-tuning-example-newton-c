@@ -62,7 +62,7 @@ once for the base model, once for the fine-tuned model.
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
 | 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` (or `evaluate_results.py` / `llm_judge.py` `--baseline`) | Per-class table: closed-set vs open-ended (LLM-judged, Opus 4.8) |
-| 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves `fine_tuned_model` |
+| 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt` |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
 | 7. Compare | `python 5_evaluate/summarize.py --compare` (closed + open-judged, per class) · or `evaluate_results.py --compare` (closed-set delta only) | Baseline vs fine-tuned |
 
@@ -90,7 +90,7 @@ Notes:
   you don't strictly need it.
 
 State flows between steps through small files in `dataset/` (`file_ids.json`,
-`fine_tuned_model.txt`, `*_job_id.txt`, `eval_labels_*.json`).
+`checkpoint_id.txt`, `*_job_id.txt`, `eval_labels_*.json`).
 
 ## Setup
 
@@ -221,10 +221,29 @@ says "dunk"/"dunking". So **the label list paradoxically suppresses the finer su
 (Open-ended introduces its own errors instead — `BalanceBeam`→"vault", one
 `BandMarching`→"dancing" — which is why both modes net to 93.3%.)
 
-**Fine-tuning target to watch:** `BasketballDunk`. It's the one class the base model
-systematically gets wrong closed-set (the granularity/vocabulary gap) — exactly what a
-fine-tune on labeled dunk clips should be able to fix. Fill the fine-tuned column by
-running steps 5–7; serving uses `config.checkpoint_id` (see below).
+**The fine-tuning target was `BasketballDunk`** — the one class the base model
+systematically gets wrong closed-set (the granularity/vocabulary gap). The fine-tune
+recovered exactly that (1/6 → 3/6 closed, 4/6 → 6/6 open), which is the result above.
+
+## Reproducibility
+
+If you run these steps you should see a **similar shape** — not the exact numbers. Treat
+the *direction* (fine-tuning fixes `BasketballDunk`, small net lift, one trade-off) as the
+result, not the per-clip counts.
+
+- **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
+  inference (`do_sample: false`, greedy) — so the ~93.3% baseline should reproduce *as long
+  as the platform's base `newton/c:2.5.1-8b-base` checkpoint is unchanged*.
+- **Variable:** the **fine-tune** produces a different checkpoint each run (8B LoRA + GPU
+  non-determinism; `seed` helps but doesn't guarantee bit-exactness), the **eval is tiny**
+  (75 clips → a 1–2 clip change is noise), and the **LLM judge** varies ±1–2 clips on
+  borderline cases (run it 3× and take the median for stability).
+- **Platform drift:** dev is mutable — pipeline versions, the worker image, the base
+  checkpoint, and the worker's fixed `max_steps` can change and move the numbers. (During
+  development the `worker.checkpoint` port and `config.checkpoint_id` behavior both shifted.)
+
+So a re-run could land anywhere from no lift to a few clips of gain, with a possibly
+different class trading off — expected for a 300-clip demo on a near-saturated eval.
 
 ## Serving the fine-tuned model (how the "after" works)
 
