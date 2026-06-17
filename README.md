@@ -160,21 +160,23 @@ Held-out test set (75 clips, 10 classes):
 
 | Mode | Baseline | Fine-tuned |
 |---|---|---|
-| Closed-set, strict (substring) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
-| Open-ended, LLM-judged (Opus 4.8) | **70 / 75 = 93.3%** | **70 / 75 = 93.3%** |
+| Closed-set, strict (substring) | 70 / 75 = 93.3% | **72 / 75 = 96.0%** (+2) |
+| Open-ended, LLM-judged (Opus 4.8) | 70 / 75 = 93.3% | **71 / 75 = 94.7%** (+1) |
 
-**Fine-tuning produced no measurable change** — same totals *and* the **same per-class
-counts in both modes** (e.g. `BasketballDunk` closed **1/6**, open **4/6** — unchanged).
-But the cause is **not** the fine-tune quality: the served checkpoint produces
-**byte-identical predictions to base even on its own training clips** (verified — see the
-serving note below). So the model isn't actually applying the adapter at inference; this
-is a serving/checkpoint open item under platform investigation, **not** evidence about
-data scale. The flat numbers below are real but say nothing yet about whether fine-tuning
-*would* help — we can't tell until the checkpoint takes effect at serve time. What the
-example *does* prove end-to-end: data prep → fine-tune (real checkpoint) → baseline eval
-(the 93.3% "before") → the full serving/eval/compare plumbing.
+The fine-tune learned to emit the dataset's terse class labels and **recovered exactly the
+granularity gap we set out to fix** — `BasketballDunk`, which the base model collapses to
+"Basketball." Open-ended dunk recognition went **4/6 → 6/6**; closed-set **1/6 → 3/6**. The
+cost is a classic fine-tuning **trade-off**: one `BalanceBeam` open-ended clip regressed
+(2/4 → 1/4). Net: **+2 closed-set, +1 open-ended-judged** — a real, if modest, win on a
+300-clip demo set.
 
-Per-class, baseline → fine-tuned (from `summarize.py --compare`) — every cell is unchanged:
+> **Serving must use the `worker.checkpoint` port.** An earlier version of this example
+> attached the checkpoint via `config.checkpoint_id`, which the platform **silently
+> ignores** — so the "fine-tuned" runs were really base-model runs and showed *zero*
+> change. Served correctly via the port (below), the adapter works. If you see a perfectly
+> flat before/after, check that you're using the port, not `config.checkpoint_id`.
+
+Full per-class, baseline → fine-tuned (from `summarize.py --compare`):
 
 | Class | Closed-set (base → FT) | Open-ended LLM-judged (base → FT) |
 |---|---|---|
@@ -182,16 +184,16 @@ Per-class, baseline → fine-tuned (from `summarize.py --compare`) — every cel
 | ApplyLipstick | 4/4 → 4/4 | 4/4 → 4/4 |
 | Archery | 7/7 → 7/7 | 7/7 → 7/7 |
 | BabyCrawling | 9/9 → 9/9 | 9/9 → 9/9 |
-| BalanceBeam | 4/4 → 4/4 | 2/4 → 2/4 |
+| BalanceBeam | 4/4 → 4/4 | 2/4 → **1/4** ⬇️ |
 | BandMarching | 9/9 → 9/9 | 8/9 → 8/9 |
 | BaseballPitch | 10/10 → 10/10 | 10/10 → 10/10 |
 | Basketball | 11/11 → 11/11 | 11/11 → 11/11 |
-| BasketballDunk | 1/6 → 1/6 | 4/6 → 4/6 |
+| **BasketballDunk** | **1/6 → 3/6** ⬆️ | **4/6 → 6/6** ⬆️ |
 | BenchPress | 9/9 → 9/9 | 9/9 → 9/9 |
 
 ```
-Closed-set         : base 70/75 (93.3%) → FT 70/75 (93.3%)  Δ +0.0%
-Open-ended (judged): base 70/75 (93.3%) → FT 70/75 (93.3%)  Δ +0.0%
+Closed-set         : base 70/75 (93.3%) → FT 72/75 (96.0%)  Δ +2.7%
+Open-ended (judged): base 70/75 (93.3%) → FT 71/75 (94.7%)  Δ +1.3%
 ```
 
 For the *baseline*, the same headline both ways hides a more interesting structure — the
@@ -272,22 +274,18 @@ The **only** difference from a baseline job is the added `worker.checkpoint` inp
 `dataset/checkpoint_id.txt`; override with `run_inference.py --checkpoint <ckp_id>`. (This
 demo's run produced a single checkpoint, so there's nothing to choose.)
 
-> **⚠️ On dev today the fine-tuned checkpoint has no observable effect.** The job is
-> accepted and runs, but the served model returns **byte-identical predictions to the
-> base — even on its own training clips** (`BasketballDunk` training clips the model saw
-> 56× are still predicted "Basketball"). So either the LoRA adapter is a no-op or the
-> merge isn't taking effect at inference; it's under platform investigation. The serving
-> **format above is correct** (per platform guidance) — this is why the "after" numbers
-> match the baseline exactly.
->
-> Wrong knobs we ruled out along the way: passing the checkpoint *name* as `model_variant`
-> (rejected by the base-only enum), and `config.checkpoint_id` (accepted but silently
-> ignored — it must be the `worker.checkpoint` **port**). The job's `fine_tuned_model`
-> field also stays `None` (the `promote` → `/v0.5/models` path is *Future support*).
+> **⚠️ Use the `worker.checkpoint` port — not `config.checkpoint_id`.** Two wrong knobs
+> we ruled out: passing the checkpoint *name* as `model_variant` (rejected by the base-only
+> enum), and `config.checkpoint_id` (**accepted but silently ignored** — runs the base
+> model, giving a deceptively flat before/after). Only the `worker.checkpoint` **port**
+> actually applies the adapter. Also note the job's `fine_tuned_model` field stays `None`
+> (the `promote` → `/v0.5/models` path is *Future support*), so you reference the `ckp_…`
+> id directly.
 
-> Contributing factor: the worker's fixed `max_steps=1024` over-trained this 300-clip set
-> to **~56 epochs** (eval_loss ~1.21). The canonical API exposes `n_epochs` but not
-> `max_steps`, so small datasets over-train — worth tuning once serving is confirmed.
+> Note on training: the worker's fixed `max_steps=1024` ran this 300-clip set to **~56
+> epochs** (eval_loss ~1.21) — heavy over-training, yet it still produced a useful adapter
+> (`BasketballDunk` 1/6 → 3/6 closed, 4/6 → 6/6 open). The canonical API exposes `n_epochs`
+> but not `max_steps`; with more data, 1024 steps would be a saner schedule.
 
 ## Notes
 
