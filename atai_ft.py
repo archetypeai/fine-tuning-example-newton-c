@@ -1,6 +1,6 @@
 """Client for the canonical Archetype AI fine-tuning API (v0.6).
 
-Fusion = Archetype's Newton C-series model. Fine-tuning runs through the
+Newton C is Archetype's C-series multimodal model. Fine-tuning runs through the
 OpenAI-style `/v0.6/fine_tuning/` API (the same service the Console uses), reachable
 with an API key. This supersedes both the older prod `/v0.5/fine-tune/jobs` route
 and the JOS `/v0.5/batch/jobs` (pipeline_key=fine-tuning-newton) path.
@@ -118,7 +118,7 @@ def create_newton_job(
     batch_size: int | str = "auto",
     learning_rate_multiplier: float | str = "auto",
 ) -> dict:
-    """Create a LoRA fine-tuning job for the Newton (C/fusion) model."""
+    """Create a LoRA fine-tuning job for the Newton C model."""
     base, headers = config()
     body: dict[str, Any] = {
         "model": "newton",

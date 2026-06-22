@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a fusion (Newton C) fine-tune dataset in the platform `messages` format.
+"""Build a Newton C fine-tune dataset in the platform `messages` format.
 
 Task: video action recognition. Each short UCF101 clip becomes one chat example —
 N evenly-sampled frames (inline base64 JPEG) plus a question, with the action label

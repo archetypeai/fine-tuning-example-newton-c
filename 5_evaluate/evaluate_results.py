@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score a fusion (Newton C) batch-inference job against the ground-truth labels.
+"""Score a Newton C batch-inference job against the ground-truth labels.
 
 Reads the job's output rows (one prediction per eval record, in order), matches
 them to the labels saved by 4_inference, and prints accuracy + a confusion matrix +
@@ -110,7 +110,7 @@ def main() -> None:
         base = evaluate("baseline")
         fine = evaluate("finetuned")
         report("BASELINE (base C model)", base)
-        report("FINE-TUNED (fusion)", fine)
+        report("FINE-TUNED", fine)
         b = base["correct"]/base["n"] if base["n"] else 0
         f = fine["correct"]/fine["n"] if fine["n"] else 0
         print(f"\n  baseline {b:.1%}  ->  fine-tuned {f:.1%}  (delta {f-b:+.1%})")

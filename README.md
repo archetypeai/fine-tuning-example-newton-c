@@ -1,7 +1,7 @@
-# Fine-Tuning Fusion (Newton C) on Archetype AI — an end-to-end example
+# Fine-Tuning the Newton C Model on Archetype AI — an end-to-end example
 
 This repository is a hands-on, end-to-end example of **fine-tuning the Archetype AI
-fusion model** — internally the **Newton C-series** multimodal model — and measuring
+Newton C model** — internally the **Newton C-series** multimodal model — and measuring
 whether the fine-tuned model beats the base model on a video task.
 
 The task is **video action recognition**: given a short clip, name the action. We use
@@ -12,7 +12,7 @@ need a GPU or the model weights — just an API key.
 
 ## The idea
 
-"Fusion" is Archetype's Newton C model (served under the `Newton::`/`newton` namespace).
+Newton C is Archetype's C-series multimodal model (served under the `Newton::`/`newton` namespace).
 It reasons over images, video, and text. This example:
 
 1. **Baseline (no training).** Run the **base** C model on the test clips and score it.
@@ -255,11 +255,11 @@ Full request:
 ```json
 POST /v0.5/batch/jobs
 {
-  "name": "fusion-finetuned-inference",
+  "name": "newton-c-finetuned-inference",
   "pipeline_type": "batch",
   "pipeline_key": "activity-detection",
   "inputs": {
-    "worker.data":       [ { "kind": "file",       "file_id": "fusion_eval_infer_finetuned_c054a1fb.jsonl" } ],
+    "worker.data":       [ { "kind": "file",       "file_id": "newton_c_eval_infer_finetuned_c054a1fb.jsonl" } ],
     "worker.checkpoint": [ { "kind": "checkpoint", "checkpoint_id": "ckp_1sxcb0jmgc8y5az5d27zr7tnkg" } ]
   },
   "parameters": {

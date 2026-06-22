@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run fusion (Newton C) video classification as a JOS batch inference job.
+"""Run Newton C video classification as a JOS batch inference job.
 
 Both the baseline (base C model) and the fine-tuned run use the same JOS batch
 pipeline `activity-detection` — they differ only in which model it points at:
@@ -106,7 +106,7 @@ def main() -> None:
     # Name by content hash: platform file_ids are immutable, so a fixed name would
     # 409-reuse a stale eval file when the records change (frames/classes/count).
     tag_hash = hashlib.sha1(eval_path.read_bytes()).hexdigest()[:8]
-    file_id = upload_file(eval_path, upload_name=f"fusion_eval_infer_{tag}_{tag_hash}.jsonl")
+    file_id = upload_file(eval_path, upload_name=f"newton_c_eval_infer_{tag}_{tag_hash}.jsonl")
     print(f"Uploaded eval file_id={file_id}")
 
     config = {
@@ -120,7 +120,7 @@ def main() -> None:
     if checkpoint_id:
         inputs["worker.checkpoint"] = [{"kind": "checkpoint", "checkpoint_id": checkpoint_id}]
     payload = {
-        "name": f"fusion-activity-{tag}",
+        "name": f"newton-c-activity-{tag}",
         "pipeline_type": "batch",
         "pipeline_key": "activity-detection",
         "inputs": inputs,

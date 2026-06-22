@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Create and watch a fusion (Newton C) LoRA fine-tune job on the canonical API.
+"""Create and watch a Newton C LoRA fine-tune job on the canonical API.
 
 Uses POST /v0.6/fine_tuning/jobs with the uploaded train/eval file_ids. Watches the
 job to a terminal state, then records the produced fine_tuned_model name (used by
 4_inference) to dataset/fine_tuned_model.txt.
 
 Usage:
-    python 3_fine_tune/create_fine_tune_job.py [--epochs auto] [--name fusion-ucf101]
+    python 3_fine_tune/create_fine_tune_job.py [--epochs auto] [--name newton-c-ucf101]
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def _auto_or_int(v: str):
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--name", default="fusion-ucf101")
+    p.add_argument("--name", default="newton-c-ucf101")
     p.add_argument("--suffix", default=None, help="appended to the fine-tuned model name")
     p.add_argument("--epochs", default="auto", help='int or "auto"')
     p.add_argument("--seed", type=int, default=42)
@@ -46,7 +46,7 @@ def main() -> None:
     validation = [file_ids["eval"]] if "eval" in file_ids else None
 
     print("=" * 60)
-    print(" Fusion (Newton C) LoRA fine-tune")
+    print(" Newton C LoRA fine-tune")
     print("=" * 60)
     print(f"  train={train}  validation={validation}  epochs={args.epochs}")
 

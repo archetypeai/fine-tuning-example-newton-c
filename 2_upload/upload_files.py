@@ -43,7 +43,7 @@ def main() -> None:
     for p in paths:
         # Name = split + content hash, so re-uploading changed data lands under a
         # fresh immutable id (platform file_ids can't be overwritten).
-        upload_name = f"fusion_{p.stem}_{content_tag(p)}.jsonl"
+        upload_name = f"newton_c_{p.stem}_{content_tag(p)}.jsonl"
         fid = atai_ft.upload_file(p, upload_name=upload_name)
         file_ids[p.stem] = fid
         print(f"  {p.name} -> {fid}")

@@ -1,4 +1,4 @@
-"""Minimal JOS batch client for fusion (Newton C) inference on dev.
+"""Minimal JOS batch client for Newton C inference on dev.
 
 Fine-tuning uses the canonical /v0.6/fine_tuning API (see atai_ft.py). Inference —
 including with a fine-tuned C model — runs as a JOS batch job on /v0.5/batch/jobs

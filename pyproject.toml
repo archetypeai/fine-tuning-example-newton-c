@@ -1,7 +1,7 @@
 [project]
-name = "archetypeai-fine-tuning-examples-fusion"
+name = "archetypeai-fine-tuning-examples-newton-c"
 version = "0.1.0"
-description = "End-to-end fine-tuning example for the Archetype AI fusion (Newton C) model on UCF101 video action recognition"
+description = "End-to-end fine-tuning example for the Archetype AI Newton C model on UCF101 video action recognition"
 requires-python = ">=3.10"
 dependencies = [
     "requests>=2.31",
