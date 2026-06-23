@@ -68,8 +68,10 @@ def score(preds: list[str], labels: list[str], classes: list[str]) -> dict:
     correct = 0
     for pred, actual in zip(preds[:n], labels[:n]):
         npred = _norm(pred)
-        # closed-set: the predicted class is the label whose normalized form appears
-        hit = next((c for c in classes if _norm(c) in npred), None)
+        # closed-set: the predicted class is the label whose normalized form appears.
+        # Prefer the LONGEST match so nested labels resolve correctly (e.g. a prediction
+        # of "BasketballDunk" maps to BasketballDunk, not Basketball — both are substrings).
+        hit = max((c for c in classes if _norm(c) in npred), key=len, default=None)
         if hit:
             confusion[actual][hit] += 1
         if _norm(actual) in npred:
