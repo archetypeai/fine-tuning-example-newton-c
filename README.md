@@ -70,10 +70,10 @@ once for the base model, once for the fine-tuned model.
 | 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
-| 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` (or `evaluate_results.py` / `llm_judge.py` `--baseline`) | Per-class table: closed-set vs open-ended (LLM-judged, Opus 4.8) |
+| 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` | Score the "before": per-class table, closed-set vs open-ended (see [Scoring options](#scoring-options)) |
 | 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/fine-tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt` |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
-| 7. Compare | `python 5_evaluate/summarize.py --compare` (closed + open-judged, per class) · or `evaluate_results.py --compare` (closed-set delta only) | Baseline vs fine-tuned |
+| 7. Compare | `python 5_evaluate/summarize.py --compare` | Baseline vs fine-tuned, per class |
 
 > The run-order numbers above don't match the directory numbers, by design: there are
 > five code modules (`1_prepare_data` … `5_evaluate`) but seven run-steps, because
@@ -86,11 +86,23 @@ Notes:
   label files. Closed-set is scored by substring; open-ended is scored by the LLM judge.
 - **Score only after the inference job reaches `COMPLETED`** — a still-`RUNNING` job
   returns partial/zero outputs.
-- **`summarize.py` needs both runs for a model** — closed-set *and* open-ended — then
-  merges them into one per-class table. `evaluate_results.py` (free, closed-set only) and
-  `llm_judge.py` (per-clip reasons) are the standalone variants.
 - **`--compare` needs both models scored.** You get the baseline number after step 4,
   long before the fine-tune finishes.
+
+### Scoring options
+
+`summarize.py` is all you need. The other two are for a quicker or a deeper look — all
+take `--baseline`, `--finetuned`, or (except `llm_judge.py`) `--compare`.
+
+| Script | Scores | Cost | Use it when |
+|---|---|---|---|
+| `summarize.py` | Closed-set **and** open-ended (LLM-judged), one per-class table | ~75 Claude calls (~$0.07) per model | Default — needs both runs (closed + open) for that model |
+| `evaluate_results.py` | Closed-set only, with precision / recall / F1 | Free | Quick check right after the closed-set run |
+| `llm_judge.py` | Open-ended only, with the judge's reason for every clip | ~75 Claude calls | You want to see *why* a clip was marked right or wrong |
+
+Open-ended answers are free text (e.g. "applying eye makeup"), so they're graded by
+Claude (`claude-opus-4-8`) rather than substring match. Needs `ANTHROPIC_API_KEY` in
+`.env` and `uv sync --extra judge`.
 
 `summarize.py --compare` caveats:
 - Needs **all four** jobs `COMPLETED` (baseline + fine-tuned × closed + open).
