@@ -138,7 +138,11 @@ def main() -> None:
     status = jos.watch(job_id)
     print(f"\nFinished: {status}")
     if status == "COMPLETED":
-        print(f"Next: python 5_evaluate/evaluate_results.py --{tag}")
+        model = "finetuned" if "finetuned" in tag else "baseline"
+        if args.open_ended:
+            print(f"Next: python 5_evaluate/summarize.py --{model}   (LLM-judged open-ended + closed-set)")
+        else:
+            print(f"Next: python 5_evaluate/evaluate_results.py --{model}")
 
 
 if __name__ == "__main__":
