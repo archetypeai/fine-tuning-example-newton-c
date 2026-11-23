@@ -1,8 +1,7 @@
-# Fine-Tuning the Newton C Model on Archetype AI — an end-to-end example
+# Fine-Tuning Newton C on Archetype AI — an end-to-end example
 
-This repository is a hands-on, end-to-end example of **fine-tuning the Archetype AI
-Newton C model** — internally the **Newton C-series** multimodal model — and measuring
-whether the fine-tuned model beats the base model on a video task.
+A hands-on example of **fine-tuning Archetype AI's Newton C model** (`newton/c:2.5.1-8b-base`)
+and measuring whether the fine-tuned model beats the base model on a video task.
 
 The task is **video action recognition**: given a short clip, name the action. We use
 a 10-class subset of [UCF101](https://www.crcv.ucf.edu/data/UCF101.php).
@@ -12,8 +11,8 @@ need a GPU or the model weights — just an API key.
 
 ## The idea
 
-Newton C is Archetype's C-series multimodal model (served under the `Newton::`/`newton` namespace).
-It reasons over images, video, and text. This example:
+Newton C is Archetype's multimodal model; it reasons over images, video, and text. This
+example:
 
 1. **Baseline (no training).** Run the **base** C model on the test clips and score it.
 2. **Fine-tune.** LoRA-fine-tune the same base model on labeled UCF101 clips.
@@ -22,42 +21,10 @@ It reasons over images, video, and text. This example:
 Both the baseline and the fine-tuned run are scored through the **same batch-inference
 pipeline**, so the comparison isolates the model, not the harness.
 
-## Two platform surfaces (this is the important part)
-
-Fine-tuning and inference go through **different** APIs:
-
-| Step | API | Endpoint |
-|---|---|---|
-| **Fine-tune** | Canonical fine-tuning API (OpenAI-style; the Console uses it too) | `POST /fine-tuning/jobs` |
-| **Inference** (baseline *and* fine-tuned) | JOS batch jobs | `POST /batch/jobs`, `pipeline_key: activity-detection` |
-
-> Since platform 2.0 all paths are relative to `ATAI_API_ENDPOINT=https://platform.u1.archetypeai.app/api`
-> (the old `api.u1.archetypeai.app/v0.5|v0.6` host no longer resolves).
-
-`atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference.
-
-## Which model? **`newton/c:2.5.1-8b-base`**
-
-What can be fine-tuned on **Prod** (`platform.u1.archetypeai.app`) as of **2026-11-23**
-(platform 2.0.1). Checked against the batch pipeline registry, the `/models` registry,
-and a live fine-tune job:
-
-| Model (`/models` tag) | Fine-tunable (`fine-tuning-newton`) | Servable (`activity-detection`) |
-|---|---|---|
-| **C 2.5.1-8b** (`newton-c-2-5-1-8b`) | ✅ — the default base | ✅ |
-| C 2.5.1-2b (`newton-c-2-5-1-2b`) | ⚠️ pipeline preset exists, but the API offers no way to select it (see below) | ❌ (not in the serving presets) |
-| C 2.6-8b (`newton-c-2-6-8b`) / 2.6-30b-a3b | ❌ (not in the fine-tune presets) | ✅ |
-| Fusion 1.0 (`newton-fusion-1-0`) | ❌ (no fine-tuning pipeline) | via Direct Query / chat completions, not this pipeline |
-| Visual-Audio C 2.5 / 2.6 | ❌ | ✅ |
-
-The only training pipelines on Prod are `fine-tuning-newton` (C 2.5.1) and the two Omega
-ones (`fine-tuning-omega`, `knn-fine-tuning-omega`). So **this example covers the 8B model
-only**, and Fusion cannot be fine-tuned today.
-
-The canonical create takes `model: "newton"` and does **not** expose a variant knob. The
-job response shows `base_model_tag: "newton-c-2-5-1-8b"`, but sending `base_model_tag` on
-create is silently ignored (the job still uses 8b). The baseline inference is pinned to
-the same base, so the before/after is apples-to-apples.
+C 2.5.1-8b is the only Newton model fine-tunable on Prod today — C 2.6 and Fusion aren't
+(see [Which model?](#which-model)). Training goes through the
+`/fine-tuning` API; inference goes through JOS batch jobs
+([Two platform surfaces](#two-platform-surfaces)).
 
 ## Setup
 
@@ -156,53 +123,6 @@ with the **same** model and rubric.
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `checkpoint_id.txt`, `*_job_id.txt`, `eval_labels_*.json`).
 
-## Data formats (they differ between the two APIs)
-
-- **Training** (`/fine-tuning`) — JSONL of OpenAI `messages`. A clip becomes N
-  evenly-sampled frames as `image_url` (inline `data:image/jpeg;base64,...`) plus a text
-  question, with the action label as the assistant turn.
-- **Inference** (`activity-detection`) — JSONL of `InferenceRecord`
-  (`{system, instruction, prompt, inputs: [{type, format, data}]}`). Inputs can be
-  `image` frames or a whole `video` (base64); the pipeline samples frames internally
-  (`max_video_frames`). Output rows are `{"line_index", "prediction"}`.
-
-## Splits
-
-Uses the **whole** UCF101-subset (10 classes) — not a sub-sample. Conventions
-(mirroring the base repo):
-
-- **`train/`** (~30 clips/class) — only used for fine-tune training.
-- **`val/`** — used during development to pick the best fine-tune checkpoint.
-- **`test/`** (~7 clips/class) — touched once at the end for the headline number
-  (base *and* fine-tuned).
-
-How each split maps to a local file and the step that consumes it:
-
-| UCF101 dir | → local file | → used by | Role |
-|---|---|---|---|
-| `train/` (300 clips) | `dataset/train.jsonl` | step 5 `training_files` | fine-tune training |
-| `val/` (30 clips) | `dataset/`**`eval`**`.jsonl` | step 5 `validation_files` | checkpoint selection |
-| `test/` (75 clips) | `dataset/`**`eval_infer`**`_*.jsonl` | steps 3 and 6 inference | the headline number |
-
-> ⚠️ "eval" appears in two unrelated filenames: `dataset/eval.jsonl` comes from
-> **`val/`** and is the fine-tune's *validation* set (not the test set), while
-> `dataset/eval_infer_*.jsonl` comes from **`test/`** and is the final scoring set.
-
-## Evaluation (three modes)
-
-Following the base repo, score the test set three ways:
-
-| Mode | Prompt | Scoring | Command |
-|---|---|---|---|
-| **Closed-set, strict** | lists the 10 candidate labels | label match (longest class name in the answer must be the true label) | `run_inference.py [--baseline]` → `evaluate_results.py` |
-| **Open-ended, strict** | no labels ("what action?") | substring match | `run_inference.py --open-ended [--baseline]` → `evaluate_results.py` |
-| **Open-ended, LLM-judged** | no labels | a **Claude** judge (Opus 5.5 by default) checks semantic match | …then `llm_judge.py` |
-
-Closed-set is the headline recognition number; the open-ended gap measures how much of
-that score is *vocabulary* vs *recognition*. The LLM judge recovers credit for correct
-paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
-`ApplyEyeMakeup`).
-
 ## Results
 
 ### Platform 2.0 run (Prod, 2026-11-23)
@@ -257,30 +177,93 @@ rubric.
 > ignores** — so the "fine-tuned" runs were really base-model runs and showed *zero*
 > change. If you see a perfectly flat before/after, check that you're using the port.
 
-## Reproducibility
+## How it works
 
-If you run these steps you should see a **similar shape** — not the exact numbers. Treat
-the *direction* (fine-tuning fixes `BasketballDunk`, a net change of a clip or two, some
-other class trading off) as the result, not the per-clip counts. Two runs so far: June
-+2 closed / +1 open, 2.0 run +1 closed / −1 open — same `BasketballDunk` fix both times.
+### Two platform surfaces
 
-- **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
-  closed-set inference (`do_sample: false`, greedy) — so the 68/75 closed-set baseline
-  should reproduce *as long as the platform's base `newton/c:2.5.1-8b-base` checkpoint and
-  the `activity-detection` pipeline are unchanged*. (Open-ended answers moved between the
-  June run and the 2.0 run: `BalanceBeam` went from 2/4 to 0/4 "vault".)
-- **Variable:** the **fine-tune** produces a different checkpoint each run (8B LoRA + GPU
-  non-determinism; `seed` helps but doesn't guarantee bit-exactness), the **eval is tiny**
-  (75 clips → a 1–2 clip change is noise), and the **LLM judge** varies ±1–2 clips on
-  borderline cases (run it 3× and take the median for stability).
-- **Platform drift:** the platform is mutable — pipeline versions, the worker image, the base
-  checkpoint, and the worker's fixed `max_steps` can change and move the numbers. (During
-  development the `worker.checkpoint` port and `config.checkpoint_id` behavior both shifted.)
+Fine-tuning and inference go through **different** APIs:
 
-So a re-run could land anywhere from no lift to a few clips of gain, with a possibly
-different class trading off — expected for a 300-clip demo on a near-saturated eval.
+| Step | API | Endpoint |
+|---|---|---|
+| **Fine-tune** | Canonical fine-tuning API (OpenAI-style; the Console uses it too) | `POST /fine-tuning/jobs` |
+| **Inference** (baseline *and* fine-tuned) | JOS batch jobs | `POST /batch/jobs`, `pipeline_key: activity-detection` |
 
-## Serving the fine-tuned model (how the "after" works)
+> Since platform 2.0 all paths are relative to `ATAI_API_ENDPOINT=https://platform.u1.archetypeai.app/api`
+> (the old `api.u1.archetypeai.app/v0.5|v0.6` host no longer resolves).
+
+`atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference.
+
+### Which model?
+
+What can be fine-tuned on **Prod** (`platform.u1.archetypeai.app`) as of **2026-11-23**
+(platform 2.0.1). Checked against the batch pipeline registry, the `/models` registry,
+and a live fine-tune job:
+
+| Model (`/models` tag) | Fine-tunable (`fine-tuning-newton`) | Servable (`activity-detection`) |
+|---|---|---|
+| **C 2.5.1-8b** (`newton-c-2-5-1-8b`) | ✅ — the default base | ✅ |
+| C 2.5.1-2b (`newton-c-2-5-1-2b`) | ⚠️ pipeline preset exists, but the API offers no way to select it (see below) | ❌ (not in the serving presets) |
+| C 2.6-8b (`newton-c-2-6-8b`) / 2.6-30b-a3b | ❌ (not in the fine-tune presets) | ✅ |
+| Fusion 1.0 (`newton-fusion-1-0`) | ❌ (no fine-tuning pipeline) | via Direct Query / chat completions, not this pipeline |
+| Visual-Audio C 2.5 / 2.6 | ❌ | ✅ |
+
+The only training pipelines on Prod are `fine-tuning-newton` (C 2.5.1) and the two Omega
+ones (`fine-tuning-omega`, `knn-fine-tuning-omega`). So **this example covers the 8B model
+only**, and Fusion cannot be fine-tuned today.
+
+The canonical create takes `model: "newton"` and does **not** expose a variant knob. The
+job response shows `base_model_tag: "newton-c-2-5-1-8b"`, but sending `base_model_tag` on
+create is silently ignored (the job still uses 8b). The baseline inference is pinned to
+the same base, so the before/after is apples-to-apples.
+
+### Data formats (they differ between the two APIs)
+
+- **Training** (`/fine-tuning`) — JSONL of OpenAI `messages`. A clip becomes N
+  evenly-sampled frames as `image_url` (inline `data:image/jpeg;base64,...`) plus a text
+  question, with the action label as the assistant turn.
+- **Inference** (`activity-detection`) — JSONL of `InferenceRecord`
+  (`{system, instruction, prompt, inputs: [{type, format, data}]}`). Inputs can be
+  `image` frames or a whole `video` (base64); the pipeline samples frames internally
+  (`max_video_frames`). Output rows are `{"line_index", "prediction"}`.
+
+### Splits
+
+Uses the **whole** UCF101-subset (10 classes) — not a sub-sample. Conventions
+(mirroring the base repo):
+
+- **`train/`** (~30 clips/class) — only used for fine-tune training.
+- **`val/`** — used during development to pick the best fine-tune checkpoint.
+- **`test/`** (~7 clips/class) — touched once at the end for the headline number
+  (base *and* fine-tuned).
+
+How each split maps to a local file and the step that consumes it:
+
+| UCF101 dir | → local file | → used by | Role |
+|---|---|---|---|
+| `train/` (300 clips) | `dataset/train.jsonl` | step 5 `training_files` | fine-tune training |
+| `val/` (30 clips) | `dataset/`**`eval`**`.jsonl` | step 5 `validation_files` | checkpoint selection |
+| `test/` (75 clips) | `dataset/`**`eval_infer`**`_*.jsonl` | steps 3 and 6 inference | the headline number |
+
+> ⚠️ "eval" appears in two unrelated filenames: `dataset/eval.jsonl` comes from
+> **`val/`** and is the fine-tune's *validation* set (not the test set), while
+> `dataset/eval_infer_*.jsonl` comes from **`test/`** and is the final scoring set.
+
+### Evaluation (three modes)
+
+Following the base repo, score the test set three ways:
+
+| Mode | Prompt | Scoring | Command |
+|---|---|---|---|
+| **Closed-set, strict** | lists the 10 candidate labels | label match (longest class name in the answer must be the true label) | `run_inference.py [--baseline]` → `evaluate_results.py` |
+| **Open-ended, strict** | no labels ("what action?") | substring match | `run_inference.py --open-ended [--baseline]` → `evaluate_results.py` |
+| **Open-ended, LLM-judged** | no labels | a **Claude** judge (Opus 5.5 by default) checks semantic match | …then `llm_judge.py` |
+
+Closed-set is the headline recognition number; the open-ended gap measures how much of
+that score is *vocabulary* vs *recognition*. The LLM judge recovers credit for correct
+paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
+`ApplyEyeMakeup`).
+
+### Serving the fine-tuned model (how the "after" works)
 
 The fine-tune produces a **checkpoint** (`ckp_…`). To serve it for batch inference, run
 the **base** `model_variant` and attach the checkpoint on the **`worker.checkpoint` input
@@ -341,6 +324,29 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 > adapter (`BasketballDunk` 1/6 → 3/6 closed, 4/6 → 6/6 open). Platform 2.0 run
 > (2026-11-23): one checkpoint at step 1024, eval_loss 1.103, 10,460 s (~2 h 54 min). The canonical API exposes `n_epochs`
 > but not `max_steps`; with more data, 1024 steps would be a saner schedule.
+
+## Reproducibility
+
+If you run these steps you should see a **similar shape** — not the exact numbers. Treat
+the *direction* (fine-tuning fixes `BasketballDunk`, a net change of a clip or two, some
+other class trading off) as the result, not the per-clip counts. Two runs so far: June
++2 closed / +1 open, 2.0 run +1 closed / −1 open — same `BasketballDunk` fix both times.
+
+- **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
+  closed-set inference (`do_sample: false`, greedy) — so the 68/75 closed-set baseline
+  should reproduce *as long as the platform's base `newton/c:2.5.1-8b-base` checkpoint and
+  the `activity-detection` pipeline are unchanged*. (Open-ended answers moved between the
+  June run and the 2.0 run: `BalanceBeam` went from 2/4 to 0/4 "vault".)
+- **Variable:** the **fine-tune** produces a different checkpoint each run (8B LoRA + GPU
+  non-determinism; `seed` helps but doesn't guarantee bit-exactness), the **eval is tiny**
+  (75 clips → a 1–2 clip change is noise), and the **LLM judge** varies ±1–2 clips on
+  borderline cases (run it 3× and take the median for stability).
+- **Platform drift:** the platform is mutable — pipeline versions, the worker image, the base
+  checkpoint, and the worker's fixed `max_steps` can change and move the numbers. (During
+  development the `worker.checkpoint` port and `config.checkpoint_id` behavior both shifted.)
+
+So a re-run could land anywhere from no lift to a few clips of gain, with a possibly
+different class trading off — expected for a 300-clip demo on a near-saturated eval.
 
 ## Notes
 
