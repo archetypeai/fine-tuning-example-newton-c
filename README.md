@@ -40,6 +40,7 @@ source .venv/bin/activate     # Windows: .venv\Scripts\activate
 python3 -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 python -m pip install requests opencv-python pillow
+python -m pip install anthropic   # only for the LLM judge
 ```
 
 With the venv active, run each step as `python <script>` (or skip activation and use
@@ -50,9 +51,13 @@ If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they take precedence
 
 ## Getting the data
 
-The raw UCF101 clips are large and **not committed**. Fetch the 10-class subset (~100 MB)
-with `1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the
-Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>/*.mp4`.
+Nothing to download: the 10-class subset (405 clips, ~300 MB as `.mp4`) is committed under
+`data/UCF101_subset/{train,val,test}/<Class>/`, so step 1 runs right after cloning.
+
+To regenerate it from source, `uv sync --extra data`, then run
+`1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the Hugging
+Face Hub) and `1_prepare_data/convert_avi_to_mp4.py`. To use your own clips, put them in
+the same `<split>/<Class>/*.mp4` layout.
 
 ## Run it
 
@@ -277,8 +282,8 @@ POST /batch/jobs
   "pipeline_type": "batch",
   "pipeline_key": "activity-detection",
   "inputs": {
-    "worker.data":       [ { "kind": "file",       "file_id": "newton_c_eval_infer_finetuned_c054a1fb.jsonl" } ],
-    "worker.checkpoint": [ { "kind": "checkpoint", "checkpoint_id": "ckp_1sxcb0jmgc8y5az5d27zr7tnkg" } ]
+    "worker.data":       [ { "kind": "file",       "file_id": "newton_c_eval_infer_finetuned_….jsonl" } ],
+    "worker.checkpoint": [ { "kind": "checkpoint", "checkpoint_id": "ckp_…" } ]
   },
   "parameters": {
     "worker": {
@@ -308,8 +313,8 @@ The **only** difference from a baseline job is the added `worker.checkpoint` inp
 **Picking the checkpoint.** A fine-tune may save several checkpoints (one per
 `save_steps`), each with `val/` metrics. `create_fine_tune_job.py` keeps the one with the
 **lowest `eval_loss`** (what the `val/` split is for) and writes it to
-`dataset/checkpoint_id.txt`; override with `run_inference.py --checkpoint <ckp_id>`. (This
-demo's run produced a single checkpoint, so there's nothing to choose.)
+`dataset/checkpoint_id.txt`; override with `run_inference.py --checkpoint <ckp_id>`. (Both
+runs of this demo produced a single checkpoint, so there was nothing to choose.)
 
 > **⚠️ Use the `worker.checkpoint` port — not `config.checkpoint_id`.** Two wrong knobs
 > we ruled out: passing the checkpoint *name* as `model_variant` (rejected by the base-only
@@ -319,11 +324,15 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 > (the `promote` → `/models` path is *Future support*), so you reference the `ckp_…`
 > id directly.
 
-> Note on training: the worker's fixed `max_steps=1024` ran this 300-clip set to **~56
-> epochs** — heavy over-training. June run: eval_loss ~1.21, and it still produced a useful
-> adapter (`BasketballDunk` 1/6 → 3/6 closed, 4/6 → 6/6 open). Platform 2.0 run
-> (2026-11-23): one checkpoint at step 1024, eval_loss 1.103, 10,460 s (~2 h 54 min). The canonical API exposes `n_epochs`
-> but not `max_steps`; with more data, 1024 steps would be a saner schedule.
+> **Note on training.** The worker runs a fixed `max_steps=1024`, which on 300 clips is
+> **~56 epochs** — heavy over-training. It still produces a useful adapter (see
+> [Results](#results)). The API exposes `n_epochs` but not `max_steps`; with more data,
+> 1,024 steps would be a saner schedule.
+>
+> | Run | Checkpoints | eval_loss | Training time |
+> |---|---|---|---|
+> | June 2026 (platform 1.x) | 1 (step 1024) | ~1.21 | — |
+> | 2026-11-23 (platform 2.0) | 1 (step 1024) | 1.103 | 10,460 s (~2 h 54 min) |
 
 ## Reproducibility
 
@@ -345,13 +354,13 @@ other class trading off) as the result, not the per-clip counts. Two runs so far
   checkpoint, and the worker's fixed `max_steps` can change and move the numbers. (During
   development the `worker.checkpoint` port and `config.checkpoint_id` behavior both shifted.)
 
-So a re-run could land anywhere from no lift to a few clips of gain, with a possibly
+So a re-run could land anywhere from a clip lost to a few clips gained, with a possibly
 different class trading off — expected for a 300-clip demo on a near-saturated eval.
 
 ## Notes
 
 - **Prod.** Endpoints and model availability differ across environments (stage/dev).
-- **C2.6 and Fusion are not fine-tunable** (the `fine-tuning-newton` pipeline accepts only
-  C2.5.1 2b/8b). If your video workload needs C2.6, you can serve it but not fine-tune it.
+- **C 2.6 and Fusion are not fine-tunable** (see [Which model?](#which-model)). If your
+  video workload needs C 2.6, you can serve it but not fine-tune it.
 - All uploads use the multipart presigned flow (`/files/uploads/initiate|complete`); the
   simple `POST /files` rejects JSONL.
