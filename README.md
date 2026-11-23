@@ -111,8 +111,13 @@ The judge defaults to **Claude Opus 5.5** (`claude-opus-5-5`). To use another mo
 python 5_evaluate/llm_judge.py --baseline --judge-model claude-sonnet-5-5
 ```
 
+The judge sees the full label set, so a vague answer only counts if it can't be mistaken
+for another class: "marching" passes for `BandMarching`, but "playing basketball" fails for
+`BasketballDunk` and "applying makeup" fails for `ApplyEyeMakeup` (it fits `ApplyLipstick`
+too). Opus 4.8 and Opus 5.5 agree on these borderline cases.
+
 Use a current Claude model (4.6 or newer). Judge both runs of a before/after comparison
-with the **same** model — different judges grade borderline answers differently.
+with the **same** model and rubric.
 
 `summarize.py --compare` caveats:
 - Needs **all four** jobs `COMPLETED` (baseline + fine-tuned × closed + open).
@@ -209,8 +214,8 @@ Held-out test set (75 clips, 10 classes):
 | Closed-set, strict (substring) | 70 / 75 = 93.3% | **72 / 75 = 96.0%** (+2) |
 | Open-ended, LLM-judged (Opus 4.8) | 70 / 75 = 93.3% | **71 / 75 = 94.7%** (+1) |
 
-> These results were judged with Claude Opus 4.8, the judge at the time. The default is
-> now Opus 5.5 — pass `--judge-model claude-opus-4-8` to reproduce them exactly.
+> These results were judged with Claude Opus 4.8 and an earlier, more lenient rubric
+> (before the judge saw the label set), so they aren't directly comparable to new runs.
 
 The fine-tune learned to emit the dataset's terse class labels and **recovered exactly the
 granularity gap we set out to fix** — `BasketballDunk`, which the base model collapses to

@@ -62,7 +62,7 @@ def judged_per_class(tag: str, model: str):
     client = anthropic.Anthropic()
     for pred, actual in zip(preds, labels):
         total[actual] += 1
-        if judge(client, actual, pred, model).get("correct"):
+        if judge(client, actual, pred, model, classes).get("correct"):
             correct[actual] += 1
     return classes, correct, total
 

@@ -42,9 +42,12 @@ FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
                    "claude-fable-5-2", "claude-fable-5-1"}
 SYSTEM = (
     "You grade a video action-recognition model. Given the ground-truth action label "
-    "and the model's free-text answer, decide whether the answer correctly identifies "
-    "that action (a paraphrase or more specific/general description of the same action "
-    "counts as correct; a different action does not). Be strict but fair."
+    "and the model's free-text answer, decide whether the answer identifies that action. "
+    "A paraphrase or a more specific description is correct. A more general answer is "
+    "correct only if it still points to the ground-truth class: if it would fit another "
+    "class in the label set just as well, it is incorrect (for example, 'playing soccer' "
+    "when the label set has both PenaltyKick and SoccerJuggling). A different action is "
+    "incorrect."
 )
 # No `temperature` on current models — steer determinism via the prompt + structured output.
 VERDICT_SCHEMA = {
@@ -67,7 +70,9 @@ def judge_model(args: list[str] | None = None) -> str:
     return dotenv_get("JUDGE_MODEL") or DEFAULT_MODEL
 
 
-def judge(client: anthropic.Anthropic, actual: str, prediction: str, model: str = DEFAULT_MODEL) -> dict:
+def judge(client: anthropic.Anthropic, actual: str, prediction: str,
+          model: str = DEFAULT_MODEL, classes: list[str] | None = None) -> dict:
+    label_set = f"Label set: {', '.join(classes)}\n" if classes else ""
     # Current models think adaptively (counted in max_tokens); low effort suits a yes/no grade.
     params = dict(
         model=model,
@@ -76,7 +81,7 @@ def judge(client: anthropic.Anthropic, actual: str, prediction: str, model: str 
         output_config={"effort": "low",
                        "format": {"type": "json_schema", "schema": VERDICT_SCHEMA}},
         messages=[{"role": "user", "content":
-                   f"Ground-truth action: {actual}\nModel's answer: {prediction!r}\n"
+                   f"{label_set}Ground-truth action: {actual}\nModel's answer: {prediction!r}\n"
                    "Does the answer correctly identify the action?"}],
     )
     if model in FALLBACK_MODELS:
@@ -113,13 +118,14 @@ def main() -> None:
             os.environ["ANTHROPIC_API_KEY"] = key
 
     model = judge_model(args)
+    classes = sorted(set(labels))
     preds = predictions_for_job(job_id)
     client = anthropic.Anthropic()
     n = min(len(preds), len(labels))
     correct = 0
     print(f"Judging {n} predictions for {job_id} with {model} ...\n")
     for i, (pred, actual) in enumerate(zip(preds[:n], labels[:n])):
-        v = judge(client, actual, pred, model)
+        v = judge(client, actual, pred, model, classes)
         ok = bool(v.get("correct"))
         correct += ok
         mark = "OK " if ok else "XX "
