@@ -59,7 +59,35 @@ job response shows `base_model_tag: "newton-c-2-5-1-8b"`, but sending `base_mode
 create is silently ignored (the job still uses 8b). The baseline inference is pinned to
 the same base, so the before/after is apples-to-apples.
 
-## Pipeline at a glance
+## Setup
+
+```bash
+cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
+
+# Option A — uv (recommended)
+uv sync                       # creates .venv and installs dependencies
+uv sync --extra judge         # + anthropic, only for the LLM judge (5_evaluate/llm_judge.py, summarize.py)
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+
+# Option B — plain venv + pip
+python3 -m venv .venv
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+python -m pip install requests opencv-python pillow
+```
+
+With the venv active, run each step as `python <script>` (or skip activation and use
+`uv run python <script>`). Leave it with `deactivate`.
+
+If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they take precedence over
+`.env` — run `unset ATAI_API_ENDPOINT ATAI_API_KEY` first.
+
+## Getting the data
+
+The raw UCF101 clips are large and **not committed**. Fetch the 10-class subset (~100 MB)
+with `1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the
+Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>/*.mp4`.
+
+## Run it
 
 The flow is **baseline-first**: establish the "before" number, fine-tune, then measure
 the "after". Inference (step 3/6) and evaluation (step 4/7) reuse the same scripts —
@@ -70,7 +98,7 @@ once for the base model, once for the fine-tuned model.
 | 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
-| 4. Evaluate baseline | `python 5_evaluate/evaluate_results.py --baseline`<br>`python 5_evaluate/llm_judge.py --baseline`<br>`python 5_evaluate/summarize.py --baseline` | Score the "before": closed-set (substring match, free), then open-ended (LLM-judged, with per-clip reasons), then both in one per-class table. See [Scoring options](#scoring-options) |
+| 4. Evaluate baseline | `python 5_evaluate/evaluate_results.py --baseline`<br>`python 5_evaluate/llm_judge.py --baseline`<br>`python 5_evaluate/summarize.py --baseline` | Score the "before": closed-set (label match, free), then open-ended (LLM-judged, with per-clip reasons), then both in one per-class table. See [Scoring options](#scoring-options) |
 | 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/fine-tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt`. Takes **~3 h** on Prod (2.0 run: 10,460 s, 1,024 steps) |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
 | 7. Compare | `python 5_evaluate/evaluate_results.py --compare`<br>`python 5_evaluate/summarize.py --compare` | Baseline vs fine-tuned: closed-set delta (free), then closed + open-ended per class |
@@ -83,7 +111,7 @@ once for the base model, once for the fine-tuned model.
 Notes:
 - **`--baseline` and `--open-ended` are independent toggles** on `run_inference.py`. The
   four combinations (closed/open × base/fine-tuned) each produce their own job-id and
-  label files. Closed-set is scored by substring; open-ended is scored by the LLM judge.
+  label files. Closed-set is scored by label match; open-ended is scored by the LLM judge.
 - **Score only after the inference job reaches `COMPLETED`** — a still-`RUNNING` job
   returns partial/zero outputs.
 - **`--compare` needs both models scored.** You get the baseline number after step 4,
@@ -128,34 +156,6 @@ with the **same** model and rubric.
 State flows between steps through small files in `dataset/` (`file_ids.json`,
 `checkpoint_id.txt`, `*_job_id.txt`, `eval_labels_*.json`).
 
-## Setup
-
-```bash
-cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
-
-# Option A — uv (recommended)
-uv sync                       # creates .venv and installs dependencies
-uv sync --extra judge         # + anthropic, only for the LLM judge (5_evaluate/llm_judge.py, summarize.py)
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
-
-# Option B — plain venv + pip
-python3 -m venv .venv
-source .venv/bin/activate     # Windows: .venv\Scripts\activate
-python -m pip install requests opencv-python pillow
-```
-
-With the venv active, run each step as `python <script>` (or skip activation and use
-`uv run python <script>`). Leave it with `deactivate`.
-
-If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they take precedence over
-`.env` — run `unset ATAI_API_ENDPOINT ATAI_API_KEY` first.
-
-## Getting the data
-
-The raw UCF101 clips are large and **not committed**. Fetch the 10-class subset (~100 MB)
-with `1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the
-Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>/*.mp4`.
-
 ## Data formats (they differ between the two APIs)
 
 - **Training** (`/fine-tuning`) — JSONL of OpenAI `messages`. A clip becomes N
@@ -180,9 +180,9 @@ How each split maps to a local file and the step that consumes it:
 
 | UCF101 dir | → local file | → used by | Role |
 |---|---|---|---|
-| `train/` (300 clips) | `dataset/train.jsonl` | step 3 `training_files` | fine-tune training |
-| `val/` (30 clips) | `dataset/`**`eval`**`.jsonl` | step 3 `validation_files` | checkpoint selection |
-| `test/` (75 clips) | `dataset/`**`eval_infer`**`_baseline.jsonl` | step 4 inference | the headline number |
+| `train/` (300 clips) | `dataset/train.jsonl` | step 5 `training_files` | fine-tune training |
+| `val/` (30 clips) | `dataset/`**`eval`**`.jsonl` | step 5 `validation_files` | checkpoint selection |
+| `test/` (75 clips) | `dataset/`**`eval_infer`**`_*.jsonl` | steps 3 and 6 inference | the headline number |
 
 > ⚠️ "eval" appears in two unrelated filenames: `dataset/eval.jsonl` comes from
 > **`val/`** and is the fine-tune's *validation* set (not the test set), while
@@ -393,6 +393,5 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 - **Prod.** Endpoints and model availability differ across environments (stage/dev).
 - **C2.6 and Fusion are not fine-tunable** (the `fine-tuning-newton` pipeline accepts only
   C2.5.1 2b/8b). If your video workload needs C2.6, you can serve it but not fine-tune it.
-- If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they override `.env`.
-- Large JSONL (inline base64 video) should use the multipart presigned upload; the simple
-  `POST /files` is fine for the frame-based training splits in this example.
+- All uploads use the multipart presigned flow (`/files/uploads/initiate|complete`); the
+  simple `POST /files` rejects JSONL.
