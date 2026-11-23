@@ -7,7 +7,7 @@ whether the fine-tuned model beats the base model on a video task.
 The task is **video action recognition**: given a short clip, name the action. We use
 a 10-class subset of [UCF101](https://www.crcv.ucf.edu/data/UCF101.php).
 
-Everything runs in the cloud against the **dev** platform through the API. You don't
+Everything runs in the cloud against the **Prod** platform through the API. You don't
 need a GPU or the model weights — just an API key.
 
 ## The idea
@@ -24,7 +24,7 @@ pipeline**, so the comparison isolates the model, not the harness.
 
 ## Two platform surfaces (this is the important part)
 
-Fine-tuning and inference go through **different** APIs on dev:
+Fine-tuning and inference go through **different** APIs:
 
 | Step | API | Endpoint |
 |---|---|---|
@@ -38,17 +38,26 @@ Fine-tuning and inference go through **different** APIs on dev:
 
 ## Which model? **`newton/c:2.5.1-8b-base`**
 
-This is the one model that is **both fine-tunable and servable** on dev today:
+What can be fine-tuned on **Prod** (`platform.u1.archetypeai.app`) as of **2026-11-23**
+(platform 2.0.1). Checked against the batch pipeline registry, the `/models` registry,
+and a live fine-tune job:
 
-| Model | Fine-tunable (`fine-tuning-newton`) | Servable (`activity-detection`) |
+| Model (`/models` tag) | Fine-tunable (`fine-tuning-newton`) | Servable (`activity-detection`) |
 |---|---|---|
-| C2.5.1-2b | ✅ | ❌ (inference rejects 2b) |
-| **C2.5.1-8b** | ✅ | ✅ |
-| C2.6.0-8b / 2.6-30b | ❌ (not in the fine-tune presets) | ✅ |
+| **C 2.5.1-8b** (`newton-c-2-5-1-8b`) | ✅ — the default base | ✅ |
+| C 2.5.1-2b (`newton-c-2-5-1-2b`) | ⚠️ pipeline preset exists, but the API offers no way to select it (see below) | ❌ (not in the serving presets) |
+| C 2.6-8b (`newton-c-2-6-8b`) / 2.6-30b-a3b | ❌ (not in the fine-tune presets) | ✅ |
+| Fusion 1.0 (`newton-fusion-1-0`) | ❌ (no fine-tuning pipeline) | via Direct Query / chat completions, not this pipeline |
+| Visual-Audio C 2.5 / 2.6 | ❌ | ✅ |
 
-The canonical create takes `model: "newton"` and does **not** expose a variant knob, so
-the `fine-tuning-newton` pipeline uses its default base — `newton/c:2.5.1-8b-base`. The
-baseline inference is pinned to the same base, so the before/after is apples-to-apples.
+The only training pipelines on Prod are `fine-tuning-newton` (C 2.5.1) and the two Omega
+ones (`fine-tuning-omega`, `knn-fine-tuning-omega`). So **this example covers the 8B model
+only**, and Fusion cannot be fine-tuned today.
+
+The canonical create takes `model: "newton"` and does **not** expose a variant knob. The
+job response shows `base_model_tag: "newton-c-2-5-1-8b"`, but sending `base_model_tag` on
+create is silently ignored (the job still uses 8b). The baseline inference is pinned to
+the same base, so the before/after is apples-to-apples.
 
 ## Pipeline at a glance
 
@@ -95,7 +104,7 @@ State flows between steps through small files in `dataset/` (`file_ids.json`,
 ## Setup
 
 ```bash
-cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to dev)
+cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
 pip install requests opencv-python pillow    # or: uv sync
 ```
 
@@ -238,7 +247,7 @@ result, not the per-clip counts.
   non-determinism; `seed` helps but doesn't guarantee bit-exactness), the **eval is tiny**
   (75 clips → a 1–2 clip change is noise), and the **LLM judge** varies ±1–2 clips on
   borderline cases (run it 3× and take the median for stability).
-- **Platform drift:** dev is mutable — pipeline versions, the worker image, the base
+- **Platform drift:** the platform is mutable — pipeline versions, the worker image, the base
   checkpoint, and the worker's fixed `max_steps` can change and move the numbers. (During
   development the `worker.checkpoint` port and `config.checkpoint_id` behavior both shifted.)
 
@@ -308,8 +317,9 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 
 ## Notes
 
-- **Dev only.** Endpoints and model availability differ across environments.
-- **C2.6 is not fine-tunable** on dev (the `fine-tuning-newton` pipeline accepts only
+- **Prod.** Endpoints and model availability differ across environments (stage/dev).
+- **C2.6 and Fusion are not fine-tunable** (the `fine-tuning-newton` pipeline accepts only
   C2.5.1 2b/8b). If your video workload needs C2.6, you can serve it but not fine-tune it.
+- If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they override `.env`.
 - Large JSONL (inline base64 video) should use the multipart presigned upload; the simple
   `POST /files` is fine for the frame-based training splits in this example.
