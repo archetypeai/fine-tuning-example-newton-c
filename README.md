@@ -70,10 +70,10 @@ once for the base model, once for the fine-tuned model.
 | 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
-| 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` | Score the "before": per-class table, closed-set vs open-ended (see [Scoring options](#scoring-options)) |
+| 4. Evaluate baseline | `python 5_evaluate/evaluate_results.py --baseline`<br>`python 5_evaluate/llm_judge.py --baseline`<br>`python 5_evaluate/summarize.py --baseline` | Score the "before": closed-set (substring match, free), then open-ended (LLM-judged, with per-clip reasons), then both in one per-class table. See [Scoring options](#scoring-options) |
 | 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/fine-tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt` |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
-| 7. Compare | `python 5_evaluate/summarize.py --compare` | Baseline vs fine-tuned, per class |
+| 7. Compare | `python 5_evaluate/evaluate_results.py --compare`<br>`python 5_evaluate/summarize.py --compare` | Baseline vs fine-tuned: closed-set delta (free), then closed + open-ended per class |
 
 > The run-order numbers above don't match the directory numbers, by design: there are
 > five code modules (`1_prepare_data` … `5_evaluate`) but seven run-steps, because
