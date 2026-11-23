@@ -207,108 +207,62 @@ paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
 
 ### Platform 2.0 run (Prod, 2026-11-23)
 
-Held-out test set (75 clips, 10 classes), base `newton/c:2.5.1-8b-base`, judged by
-Claude Opus 5.5 with the label-set rubric:
+Held-out test set (75 clips, 10 classes), base `newton/c:2.5.1-8b-base`, open-ended judged
+by Claude Opus 5.5 with the label-set rubric:
 
-| Mode | Baseline | Fine-tuned |
-|---|---|---|
-| Closed-set, strict | 68 / 75 = 90.7% | *pending* |
-| Open-ended, LLM-judged (Opus 5.5) | 65 / 75 = 86.7% | *pending* |
-
-Per-class baseline (`summarize.py --baseline`):
-
-| Class | Closed-set | Open-ended (LLM-judged) | Notes |
+| Mode | Baseline | Fine-tuned | Δ |
 |---|---|---|---|
-| ApplyEyeMakeup | 6 / 6 | 4 / 6 | two "applying makeup" answers also fit ApplyLipstick |
-| ApplyLipstick | 4 / 4 | 4 / 4 | — |
-| Archery | 7 / 7 | 7 / 7 | — |
-| BabyCrawling | 9 / 9 | 9 / 9 | — |
-| BalanceBeam | 4 / 4 | 0 / 4 | open-ended answers "vault" on all four clips |
-| BandMarching | 9 / 9 | 8 / 9 | one "dancing" |
-| BaseballPitch | 10 / 10 | 10 / 10 | — |
-| Basketball | 9 / 11 | 10 / 11 | closed-set calls two of them "BasketballDunk"; open-ended one "dunking" |
-| **BasketballDunk** | **1 / 6** | **4 / 6** | closed-set collapses dunks → "Basketball" |
-| BenchPress | 9 / 9 | 9 / 9 | — |
+| Closed-set, strict | 68 / 75 = 90.7% | **69 / 75 = 92.0%** | +1 clip |
+| Open-ended, LLM-judged (Opus 5.5) | 65 / 75 = 86.7% | 64 / 75 = 85.3% | −1 clip |
+
+Per class, baseline → fine-tuned (`summarize.py --compare`):
+
+| Class | Closed-set | Open-ended (LLM-judged) | What changed |
+|---|---|---|---|
+| ApplyEyeMakeup | 6/6 → 6/6 | 4/6 → **2/6** ⬇️ | FT says "applying makeup" (fits `ApplyLipstick` too) instead of "eyeshadow"/"eyeliner" |
+| ApplyLipstick | 4/4 → 4/4 | 4/4 → 4/4 | — |
+| Archery | 7/7 → 7/7 | 7/7 → 7/7 | — |
+| BabyCrawling | 9/9 → 9/9 | 9/9 → 9/9 | — |
+| BalanceBeam | 4/4 → 4/4 | 0/4 → 0/4 | "vault" on every clip, before and after |
+| BandMarching | 9/9 → 9/9 | 8/9 → 8/9 | one "dancing" / "Zorba dance" |
+| BaseballPitch | 10/10 → 10/10 | 10/10 → 10/10 | — |
+| Basketball | 9/11 → 9/11 | 10/11 → 9/11 | closed-set: two clips called "BasketballDunk"; FT open-ended adds a bare "Shot" |
+| **BasketballDunk** | **1/6 → 2/6** ⬆️ | **4/6 → 6/6** ⬆️ | FT answers "Dunk" on all six |
+| BenchPress | 9/9 → 9/9 | 9/9 → 9/9 | — |
+
+**What the fine-tune did.** It fixed the class it was meant to fix: on `BasketballDunk`,
+the base model's weak spot, open-ended went 4/6 → 6/6 and closed-set 1/6 → 2/6. It also
+taught the model to answer tersely, the way the training labels are written ("Dunk",
+"Basketball shot", "Applying makeup"). That helps where the short answer is distinctive
+and hurts where it isn't: "applying makeup" is right in spirit for `ApplyEyeMakeup`, but
+the judge can't tell it from `ApplyLipstick`. Net: +1 closed-set, −1 open-ended — on 75
+clips, both are within noise. The base model's other blind spot, `BalanceBeam` → "vault"
+open-ended, is untouched.
+
+**Closed vs open.** Closed-set's systematic failure is `BasketballDunk`: given the label
+list, the model picks the more common `Basketball`. Open-ended mostly recovers it — left to
+its own words, the model says "dunk". So the label list suppresses the finer subclass,
+while open-ended has its own failures (`BalanceBeam` → "vault", vague makeup answers).
 
 ### Earlier run (June 2026, platform 1.x)
 
-> ⚠️ Not comparable to the 2.0 run. Its closed-set numbers counted a "BasketballDunk"
-> answer as correct for a `Basketball` clip (the label is a substring of the answer — fixed
-> since), and its open-ended numbers used Claude Opus 4.8 with an earlier, more lenient
-> rubric. Kept for the shape of the result: fine-tuning fixes `BasketballDunk`.
-
-| Mode | Baseline | Fine-tuned |
-|---|---|---|
-| Closed-set, strict (substring) | 70 / 75 = 93.3% | **72 / 75 = 96.0%** (+2) |
-| Open-ended, LLM-judged (Opus 4.8) | 70 / 75 = 93.3% | **71 / 75 = 94.7%** (+1) |
-
-The fine-tune learned to emit the dataset's terse class labels and **recovered exactly the
-granularity gap we set out to fix** — `BasketballDunk`, which the base model collapses to
-"Basketball." Open-ended dunk recognition went **4/6 → 6/6**; closed-set **1/6 → 3/6**. The
-cost is a classic fine-tuning **trade-off**: one `BalanceBeam` open-ended clip regressed
-(2/4 → 1/4). Net: **+2 closed-set, +1 open-ended-judged** — a real, if modest, win on a
-300-clip demo set.
+Closed-set 70 → 72 / 75, open-ended (Opus 4.8) 70 → 71 / 75, with the same shape:
+`BasketballDunk` 1/6 → 3/6 closed and 4/6 → 6/6 open, one `BalanceBeam` open-ended clip
+lost. Not directly comparable: its closed-set scorer counted a "BasketballDunk" answer as
+correct for a `Basketball` clip (fixed since), and its judge used an earlier, more lenient
+rubric.
 
 > **Serving must use the `worker.checkpoint` port.** An earlier version of this example
 > attached the checkpoint via `config.checkpoint_id`, which the platform **silently
 > ignores** — so the "fine-tuned" runs were really base-model runs and showed *zero*
-> change. Served correctly via the port (below), the adapter works. If you see a perfectly
-> flat before/after, check that you're using the port, not `config.checkpoint_id`.
-
-Full per-class, baseline → fine-tuned (from `summarize.py --compare`):
-
-| Class | Closed-set (base → FT) | Open-ended LLM-judged (base → FT) |
-|---|---|---|
-| ApplyEyeMakeup | 6/6 → 6/6 | 6/6 → 6/6 |
-| ApplyLipstick | 4/4 → 4/4 | 4/4 → 4/4 |
-| Archery | 7/7 → 7/7 | 7/7 → 7/7 |
-| BabyCrawling | 9/9 → 9/9 | 9/9 → 9/9 |
-| BalanceBeam | 4/4 → 4/4 | 2/4 → **1/4** ⬇️ |
-| BandMarching | 9/9 → 9/9 | 8/9 → 8/9 |
-| BaseballPitch | 10/10 → 10/10 | 10/10 → 10/10 |
-| Basketball | 11/11 → 11/11 | 11/11 → 11/11 |
-| **BasketballDunk** | **1/6 → 3/6** ⬆️ | **4/6 → 6/6** ⬆️ |
-| BenchPress | 9/9 → 9/9 | 9/9 → 9/9 |
-
-```
-Closed-set         : base 70/75 (93.3%) → FT 72/75 (96.0%)  Δ +2.7%
-Open-ended (judged): base 70/75 (93.3%) → FT 71/75 (94.7%)  Δ +1.3%
-```
-
-For the *baseline*, the same headline both ways hides a more interesting structure — the
-failures are in **different classes** per mode:
-
-**Per-class breakdown (baseline):**
-
-| Class | Closed-set | Open-ended (LLM-judged) | Notes |
-|---|---|---|---|
-| ApplyEyeMakeup | 6 / 6 (100%) | 6 / 6 (100%) | judge credits "applying eyeshadow/eyeliner" |
-| ApplyLipstick | 4 / 4 (100%) | 4 / 4 (100%) | — |
-| Archery | 7 / 7 (100%) | 7 / 7 (100%) | — |
-| BabyCrawling | 9 / 9 (100%) | 9 / 9 (100%) | judge credits "crawling" |
-| BalanceBeam | 4 / 4 (100%) | 2 / 4 (50%) | open-ended confuses beam with "vault" |
-| BandMarching | 9 / 9 (100%) | 8 / 9 (89%) | one open-ended answer was "dancing" |
-| BaseballPitch | 10 / 10 (100%) | 10 / 10 (100%) | judge credits "pitching" |
-| Basketball | 11 / 11 (100%) | 11 / 11 (100%) | — |
-| **BasketballDunk** | **1 / 6 (17%)** | **4 / 6 (67%)** | closed-set collapses dunks → "Basketball" |
-| BenchPress | 9 / 9 (100%) | 9 / 9 (100%) | judge credits "bench press" |
-
-**The closed-vs-open story.** Closed-set's only systematic failure is `BasketballDunk`
-(**1/6**): given the label list, the model picks the more common **Basketball** for dunk
-clips. Open-ended *recovers* most of these (**4/6**) — unconstrained, the model freely
-says "dunk"/"dunking". So **the label list paradoxically suppresses the finer subclass.**
-(Open-ended introduces its own errors instead — `BalanceBeam`→"vault", one
-`BandMarching`→"dancing" — which is why both modes net to 93.3%.)
-
-**The fine-tuning target was `BasketballDunk`** — the one class the base model
-systematically gets wrong closed-set (the granularity/vocabulary gap). The fine-tune
-recovered exactly that (1/6 → 3/6 closed, 4/6 → 6/6 open), which is the result above.
+> change. If you see a perfectly flat before/after, check that you're using the port.
 
 ## Reproducibility
 
 If you run these steps you should see a **similar shape** — not the exact numbers. Treat
-the *direction* (fine-tuning fixes `BasketballDunk`, small net lift, one trade-off) as the
-result, not the per-clip counts.
+the *direction* (fine-tuning fixes `BasketballDunk`, a net change of a clip or two, some
+other class trading off) as the result, not the per-clip counts. Two runs so far: June
++2 closed / +1 open, 2.0 run +1 closed / −1 open — same `BasketballDunk` fix both times.
 
 - **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
   closed-set inference (`do_sample: false`, greedy) — so the 68/75 closed-set baseline
