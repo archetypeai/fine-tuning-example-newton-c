@@ -105,7 +105,7 @@ State flows between steps through small files in `dataset/` (`file_ids.json`,
 
 ```bash
 cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
-pip install requests opencv-python pillow    # or: uv sync
+uv sync                       # or, without uv: python -m pip install requests opencv-python pillow
 ```
 
 ## Getting the data
