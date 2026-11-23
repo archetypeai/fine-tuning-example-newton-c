@@ -62,19 +62,23 @@ def predictions_for_job(job_id: str) -> list[str]:
     return [pred for _, pred in rows]
 
 
+def predicted_class(pred: str, classes: list[str]) -> str | None:
+    """The class named in a closed-set prediction. Prefers the LONGEST match so nested
+    labels resolve correctly: "BasketballDunk" maps to BasketballDunk, not Basketball
+    (both are substrings of it)."""
+    npred = _norm(pred)
+    return max((c for c in classes if _norm(c) in npred), key=len, default=None)
+
+
 def score(preds: list[str], labels: list[str], classes: list[str]) -> dict:
     n = min(len(preds), len(labels))
     confusion = {a: {p: 0 for p in classes} for a in classes}
     correct = 0
     for pred, actual in zip(preds[:n], labels[:n]):
-        npred = _norm(pred)
-        # closed-set: the predicted class is the label whose normalized form appears.
-        # Prefer the LONGEST match so nested labels resolve correctly (e.g. a prediction
-        # of "BasketballDunk" maps to BasketballDunk, not Basketball — both are substrings).
-        hit = max((c for c in classes if _norm(c) in npred), key=len, default=None)
+        hit = predicted_class(pred, classes)
         if hit:
             confusion[actual][hit] += 1
-        if _norm(actual) in npred:
+        if hit == actual:
             correct += 1
     return {"n": n, "correct": correct, "confusion": confusion, "classes": classes}
 

@@ -194,7 +194,7 @@ Following the base repo, score the test set three ways:
 
 | Mode | Prompt | Scoring | Command |
 |---|---|---|---|
-| **Closed-set, strict** | lists the 10 candidate labels | substring match | `run_inference.py [--baseline]` → `evaluate_results.py` |
+| **Closed-set, strict** | lists the 10 candidate labels | label match (longest class name in the answer must be the true label) | `run_inference.py [--baseline]` → `evaluate_results.py` |
 | **Open-ended, strict** | no labels ("what action?") | substring match | `run_inference.py --open-ended [--baseline]` → `evaluate_results.py` |
 | **Open-ended, LLM-judged** | no labels | a **Claude** judge (Opus 5.5 by default) checks semantic match | …then `llm_judge.py` |
 
@@ -205,17 +205,42 @@ paraphrases the substring matcher misses (e.g. "applying makeup to the eyes" for
 
 ## Results
 
-### Baseline (base `newton/c:2.5.1-8b-base`, no fine-tuning)
+### Platform 2.0 run (Prod, 2026-11-23)
 
-Held-out test set (75 clips, 10 classes):
+Held-out test set (75 clips, 10 classes), base `newton/c:2.5.1-8b-base`, judged by
+Claude Opus 5.5 with the label-set rubric:
+
+| Mode | Baseline | Fine-tuned |
+|---|---|---|
+| Closed-set, strict | 68 / 75 = 90.7% | *pending* |
+| Open-ended, LLM-judged (Opus 5.5) | 65 / 75 = 86.7% | *pending* |
+
+Per-class baseline (`summarize.py --baseline`):
+
+| Class | Closed-set | Open-ended (LLM-judged) | Notes |
+|---|---|---|---|
+| ApplyEyeMakeup | 6 / 6 | 4 / 6 | two "applying makeup" answers also fit ApplyLipstick |
+| ApplyLipstick | 4 / 4 | 4 / 4 | — |
+| Archery | 7 / 7 | 7 / 7 | — |
+| BabyCrawling | 9 / 9 | 9 / 9 | — |
+| BalanceBeam | 4 / 4 | 0 / 4 | open-ended answers "vault" on all four clips |
+| BandMarching | 9 / 9 | 8 / 9 | one "dancing" |
+| BaseballPitch | 10 / 10 | 10 / 10 | — |
+| Basketball | 9 / 11 | 10 / 11 | closed-set calls two of them "BasketballDunk"; open-ended one "dunking" |
+| **BasketballDunk** | **1 / 6** | **4 / 6** | closed-set collapses dunks → "Basketball" |
+| BenchPress | 9 / 9 | 9 / 9 | — |
+
+### Earlier run (June 2026, platform 1.x)
+
+> ⚠️ Not comparable to the 2.0 run. Its closed-set numbers counted a "BasketballDunk"
+> answer as correct for a `Basketball` clip (the label is a substring of the answer — fixed
+> since), and its open-ended numbers used Claude Opus 4.8 with an earlier, more lenient
+> rubric. Kept for the shape of the result: fine-tuning fixes `BasketballDunk`.
 
 | Mode | Baseline | Fine-tuned |
 |---|---|---|
 | Closed-set, strict (substring) | 70 / 75 = 93.3% | **72 / 75 = 96.0%** (+2) |
 | Open-ended, LLM-judged (Opus 4.8) | 70 / 75 = 93.3% | **71 / 75 = 94.7%** (+1) |
-
-> These results were judged with Claude Opus 4.8 and an earlier, more lenient rubric
-> (before the judge saw the label set), so they aren't directly comparable to new runs.
 
 The fine-tune learned to emit the dataset's terse class labels and **recovered exactly the
 granularity gap we set out to fix** — `BasketballDunk`, which the base model collapses to
@@ -286,8 +311,10 @@ the *direction* (fine-tuning fixes `BasketballDunk`, small net lift, one trade-o
 result, not the per-clip counts.
 
 - **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
-  inference (`do_sample: false`, greedy) — so the ~93.3% baseline should reproduce *as long
-  as the platform's base `newton/c:2.5.1-8b-base` checkpoint is unchanged*.
+  closed-set inference (`do_sample: false`, greedy) — so the 68/75 closed-set baseline
+  should reproduce *as long as the platform's base `newton/c:2.5.1-8b-base` checkpoint and
+  the `activity-detection` pipeline are unchanged*. (Open-ended answers moved between the
+  June run and the 2.0 run: `BalanceBeam` went from 2/4 to 0/4 "vault".)
 - **Variable:** the **fine-tune** produces a different checkpoint each run (8B LoRA + GPU
   non-determinism; `seed` helps but doesn't guarantee bit-exactness), the **eval is tiny**
   (75 clips → a 1–2 clip change is noise), and the **LLM judge** varies ±1–2 clips on

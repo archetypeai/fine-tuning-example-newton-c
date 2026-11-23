@@ -24,7 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from evaluate_results import _load, _norm, predictions_for_job
+from evaluate_results import _load, predicted_class, predictions_for_job
 
 
 def _counts(classes: list[str]) -> tuple[dict, dict]:
@@ -32,14 +32,14 @@ def _counts(classes: list[str]) -> tuple[dict, dict]:
 
 
 def closed_per_class(tag: str):
-    """Closed-set: a clip is correct if the prediction text contains its true label."""
+    """Closed-set: a clip is correct if the class it names (longest match) is its true label."""
     job_id, labels = _load(tag)
     preds = predictions_for_job(job_id)
     classes = sorted(set(labels))
     correct, total = _counts(classes)
     for pred, actual in zip(preds, labels):
         total[actual] += 1
-        if _norm(actual) in _norm(pred):
+        if predicted_class(pred, classes) == actual:
             correct[actual] += 1
     return classes, correct, total
 
