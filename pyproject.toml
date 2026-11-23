@@ -1,5 +1,5 @@
 [project]
-name = "archetypeai-fine-tuning-examples-newton-c"
+name = "fine-tuning-example-newton-c"
 version = "0.1.0"
 description = "End-to-end fine-tuning example for the Archetype AI Newton C model on UCF101 video action recognition"
 requires-python = ">=3.10"
