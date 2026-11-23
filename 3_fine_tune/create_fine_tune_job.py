@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Create and watch a Newton C LoRA fine-tune job on the canonical API.
 
-Uses POST /v0.6/fine_tuning/jobs with the uploaded train/eval file_ids. Watches the
+Uses POST /fine-tuning/jobs with the uploaded train/eval file_ids. Watches the
 job to a terminal state, then records the produced fine_tuned_model name (used by
 4_inference) to dataset/fine_tuned_model.txt.
 

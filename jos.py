@@ -1,7 +1,7 @@
 """Minimal JOS batch client for Newton C inference on dev.
 
-Fine-tuning uses the canonical /v0.6/fine_tuning API (see atai_ft.py). Inference —
-including with a fine-tuned C model — runs as a JOS batch job on /v0.5/batch/jobs
+Fine-tuning uses the canonical /fine-tuning API (see atai_ft.py). Inference —
+including with a fine-tuned C model — runs as a JOS batch job on /batch/jobs
 (pipeline_key "activity-detection"): video/text in, predictions out.
 
 Reads ATAI_API_ENDPOINT + ATAI_API_KEY from .env (see .env.example).
@@ -9,6 +9,7 @@ Reads ATAI_API_ENDPOINT + ATAI_API_KEY from .env (see .env.example).
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -21,7 +22,7 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "CANCELED", "STOPPED"}
 
 def create_job(payload: dict) -> dict:
     base, headers = config()
-    r = requests.post(f"{base}/v0.5/batch/jobs",
+    r = requests.post(f"{base}/batch/jobs",
                       headers={**headers, "Content-Type": "application/json"},
                       json=payload, timeout=60)
     if not r.ok:
@@ -31,26 +32,27 @@ def create_job(payload: dict) -> dict:
 
 def get_job(job_id: str) -> dict:
     base, headers = config()
-    r = requests.get(f"{base}/v0.5/batch/jobs/{job_id}", headers=headers, timeout=30)
+    r = requests.get(f"{base}/batch/jobs/{job_id}", headers=headers, timeout=30)
     r.raise_for_status()
     return r.json()
 
 
 def _paginated(job_id: str, kind: str, offset: int) -> list:
     base, headers = config()
-    r = requests.get(f"{base}/v0.5/batch/jobs/{job_id}/{kind}", headers=headers,
+    r = requests.get(f"{base}/batch/jobs/{job_id}/{kind}", headers=headers,
                      params={"offset": offset, "limit": 100}, timeout=30)
     r.raise_for_status()
     d = r.json()
-    return d.get(kind) or d.get("entries") or []
+    return d.get(kind) or d.get("data") or d.get("entries") or []
 
 
 def pipelines() -> list[dict]:
     """Registry of available JOS pipelines (keys, types, versions)."""
     base, headers = config()
-    r = requests.get(f"{base}/v0.5/batch/registry/pipelines", headers=headers, timeout=30)
+    r = requests.get(f"{base}/batch/registry/pipelines", headers=headers, timeout=30)
     r.raise_for_status()
-    return r.json().get("pipelines", [])
+    d = r.json()
+    return d.get("data") or d.get("pipelines", [])
 
 
 def watch(job_id: str, interval: int = 10) -> str:
@@ -77,11 +79,11 @@ def get_outputs(job_id: str) -> list[dict]:
     base, headers = config()
     outputs, offset = [], 0
     while True:
-        r = requests.get(f"{base}/v0.5/batch/jobs/{job_id}/outputs", headers=headers,
+        r = requests.get(f"{base}/batch/jobs/{job_id}/outputs", headers=headers,
                          params={"limit": 50, "offset": offset}, timeout=30)
         r.raise_for_status()
         d = r.json()
-        outputs.extend(d["outputs"])
+        outputs.extend(d.get("outputs") or d.get("data") or [])
         if offset + 50 >= d.get("total", len(outputs)):
             break
         offset += 50
@@ -90,11 +92,11 @@ def get_outputs(job_id: str) -> list[dict]:
 
 def fetch_output_text(ref: str) -> str:
     """Download an output artifact. A relative ref (e.g. /files/download/...) is
-    rooted at the /v0.5 API and needs auth; an absolute presigned URL doesn't."""
+    rooted at ATAI_API_ENDPOINT and needs auth; an absolute presigned URL doesn't."""
     base, headers = config()
     if ref.startswith("/"):
-        # refs come back version-relative ("/files/...") — prepend /v0.5 if absent.
-        path = ref if ref.startswith("/v0.") else f"/v0.5{ref}"
+        # strip legacy version / /api prefixes; base already ends in /api
+        path = re.sub(r"^/(api|v0\.\d+)(?=/)", "", ref)
         r = requests.get(f"{base}{path}", headers=headers, timeout=60)
     else:
         r = requests.get(ref, timeout=60)

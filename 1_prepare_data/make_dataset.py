@@ -5,7 +5,7 @@ Task: video action recognition. Each short UCF101 clip becomes one chat example 
 N evenly-sampled frames (inline base64 JPEG) plus a question, with the action label
 as the assistant's answer.
 
-The canonical fine-tuning API (`/v0.6/fine_tuning`) accepts JSONL where each line is
+The canonical fine-tuning API (`/fine-tuning`) accepts JSONL where each line is
 an OpenAI-style chat record:
 
     {"messages": [

@@ -102,7 +102,7 @@ def main() -> None:
     print(f"Built {len(records)} eval records ({len(classes)} classes) -> {eval_path.name}")
 
     import hashlib
-    from atai_ft import upload_file  # reuse the same /v0.5/files upload helper
+    from atai_ft import upload_file  # reuse the same /files upload helper
     # Name by content hash: platform file_ids are immutable, so a fixed name would
     # 409-reuse a stale eval file when the records change (frames/classes/count).
     tag_hash = hashlib.sha1(eval_path.read_bytes()).hexdigest()[:8]

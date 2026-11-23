@@ -28,11 +28,11 @@ Fine-tuning and inference go through **different** APIs on dev:
 
 | Step | API | Endpoint |
 |---|---|---|
-| **Fine-tune** | Canonical fine-tuning API (OpenAI-style; the Console uses it too) | `POST /v0.6/fine_tuning/jobs` |
-| **Inference** (baseline *and* fine-tuned) | JOS batch jobs | `POST /v0.5/batch/jobs`, `pipeline_key: activity-detection` |
+| **Fine-tune** | Canonical fine-tuning API (OpenAI-style; the Console uses it too) | `POST /fine-tuning/jobs` |
+| **Inference** (baseline *and* fine-tuned) | JOS batch jobs | `POST /batch/jobs`, `pipeline_key: activity-detection` |
 
-> Note the fine-tuning namespace is **`/v0.6/fine_tuning`** (v0.6, underscore) — not the
-> older prod `/v0.5/fine-tune/jobs` route. Both are reachable with an `ATAI_API_KEY`.
+> Since platform 2.0 all paths are relative to `ATAI_API_ENDPOINT=https://platform.u1.archetypeai.app/api`
+> (the old `api.u1.archetypeai.app/v0.5|v0.6` host no longer resolves).
 
 `atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference.
 
@@ -62,7 +62,7 @@ once for the base model, once for the fine-tuned model.
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
 | 4. Evaluate baseline | `python 5_evaluate/summarize.py --baseline` (or `evaluate_results.py` / `llm_judge.py` `--baseline`) | Per-class table: closed-set vs open-ended (LLM-judged, Opus 4.8) |
-| 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/v0.6/fine_tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt` |
+| 5. Fine-tune | `python 3_fine_tune/create_fine_tune_job.py` | LoRA fine-tune via `/fine-tuning`; saves the best **checkpoint id** to `dataset/checkpoint_id.txt` |
 | 6. Fine-tuned | `python 4_inference/run_inference.py`<br>`python 4_inference/run_inference.py --open-ended` | Same two runs with the **fine-tuned** model — the "after" |
 | 7. Compare | `python 5_evaluate/summarize.py --compare` (closed + open-judged, per class) · or `evaluate_results.py --compare` (closed-set delta only) | Baseline vs fine-tuned |
 
@@ -107,7 +107,7 @@ Hugging Face Hub), or drop your own `data/UCF101_subset/{train,val,test}/<Class>
 
 ## Data formats (they differ between the two APIs)
 
-- **Training** (`/v0.6/fine_tuning`) — JSONL of OpenAI `messages`. A clip becomes N
+- **Training** (`/fine-tuning`) — JSONL of OpenAI `messages`. A clip becomes N
   evenly-sampled frames as `image_url` (inline `data:image/jpeg;base64,...`) plus a text
   question, with the action label as the assistant turn.
 - **Inference** (`activity-detection`) — JSONL of `InferenceRecord`
@@ -253,7 +253,7 @@ port** — the `activity-detection` worker merges the LoRA adapter onto the base
 Full request:
 
 ```json
-POST /v0.5/batch/jobs
+POST /batch/jobs
 {
   "name": "newton-c-finetuned-inference",
   "pipeline_type": "batch",
@@ -298,7 +298,7 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 > enum), and `config.checkpoint_id` (**accepted but silently ignored** — runs the base
 > model, giving a deceptively flat before/after). Only the `worker.checkpoint` **port**
 > actually applies the adapter. Also note the job's `fine_tuned_model` field stays `None`
-> (the `promote` → `/v0.5/models` path is *Future support*), so you reference the `ckp_…`
+> (the `promote` → `/models` path is *Future support*), so you reference the `ckp_…`
 > id directly.
 
 > Note on training: the worker's fixed `max_steps=1024` ran this 300-clip set to **~56
@@ -312,4 +312,4 @@ demo's run produced a single checkpoint, so there's nothing to choose.)
 - **C2.6 is not fine-tunable** on dev (the `fine-tuning-newton` pipeline accepts only
   C2.5.1 2b/8b). If your video workload needs C2.6, you can serve it but not fine-tune it.
 - Large JSONL (inline base64 video) should use the multipart presigned upload; the simple
-  `POST /v0.5/files` is fine for the frame-based training splits in this example.
+  `POST /files` is fine for the frame-based training splits in this example.

@@ -1,18 +1,18 @@
-"""Client for the canonical Archetype AI fine-tuning API (v0.6).
+"""Client for the canonical Archetype AI fine-tuning API (platform API 2.0).
 
 Newton C is Archetype's C-series multimodal model. Fine-tuning runs through the
-OpenAI-style `/v0.6/fine_tuning/` API (the same service the Console uses), reachable
-with an API key. This supersedes both the older prod `/v0.5/fine-tune/jobs` route
-and the JOS `/v0.5/batch/jobs` (pipeline_key=fine-tuning-newton) path.
+OpenAI-style `/fine-tuning/` API (the same service the Console uses), reachable
+with an API key. Paths are relative to ATAI_API_ENDPOINT
+(https://platform.u1.archetypeai.app/api since platform 2.0).
 
 Endpoints:
-    POST /v0.5/files                          upload a training/validation file
-    POST /v0.6/fine_tuning/jobs               create a job
-    GET  /v0.6/fine_tuning/jobs[/{id}]        list / retrieve
-    GET  /v0.6/fine_tuning/jobs/{id}/events   job events
-    GET  /v0.6/fine_tuning/jobs/{id}/checkpoints   checkpoints produced
-    POST /v0.6/fine_tuning/jobs/{id}/pause|resume
-    GET  /v0.6/fine_tuning/checkpoints        org checkpoints (warm-start picker)
+    POST /files                          upload a training/validation file
+    POST /fine-tuning/jobs               create a job
+    GET  /fine-tuning/jobs[/{id}]        list / retrieve
+    GET  /fine-tuning/jobs/{id}/events   job events
+    GET  /fine-tuning/jobs/{id}/checkpoints   checkpoints produced
+    POST /fine-tuning/jobs/{id}/pause|resume
+    GET  /fine-tuning/checkpoints        org checkpoints (warm-start picker)
 
 A succeeded job exposes `fine_tuned_model` — the served model name used for inference.
 Reads ATAI_API_ENDPOINT + ATAI_API_KEY from .env (see .env.example).
@@ -28,7 +28,7 @@ from typing import Any
 import requests
 
 _ENV_FILE = Path(__file__).parent / ".env"
-FT = "/v0.6/fine_tuning"
+FT = "/fine-tuning"
 TERMINAL = {"COMPLETED", "SUCCEEDED", "FAILED", "CANCELLED", "CANCELED", "STOPPED"}
 
 
@@ -63,7 +63,7 @@ def upload_file(path: str | Path, upload_name: str | None = None) -> str:
 
     Uses the 3-step multipart-presigned flow (/files/uploads/initiate|part|complete),
     which accepts application/x-ndjson and handles large JSONL (inline base64 frames
-    grow fast). The simple POST /v0.5/files rejects x-ndjson at the multipart validator.
+    grow fast). The simple POST /files rejects x-ndjson at the multipart validator.
     """
     base, headers = config()
     p = Path(path)
@@ -71,7 +71,7 @@ def upload_file(path: str | Path, upload_name: str | None = None) -> str:
     size = p.stat().st_size
     jh = {**headers, "Content-Type": "application/json"}
 
-    init = requests.post(f"{base}/v0.5/files/uploads/initiate", headers=jh,
+    init = requests.post(f"{base}/files/uploads/initiate", headers=jh,
                          json={"filename": name, "file_type": "application/x-ndjson", "num_bytes": size},
                          timeout=60)
     if init.status_code == 409:
@@ -92,10 +92,10 @@ def upload_file(path: str | Path, upload_name: str | None = None) -> str:
                 completed.append({"part_number": part["part_number"],
                                   "part_token": put.headers.get("ETag", "").strip('"')})
     except Exception:
-        requests.post(f"{base}/v0.5/files/uploads/{upload_id}/abort", headers=headers, timeout=30)
+        requests.post(f"{base}/files/uploads/{upload_id}/abort", headers=headers, timeout=30)
         raise
 
-    done = requests.post(f"{base}/v0.5/files/uploads/{upload_id}/complete", headers=jh,
+    done = requests.post(f"{base}/files/uploads/{upload_id}/complete", headers=jh,
                         json={"parts": completed}, timeout=120)
     if not done.ok:
         raise requests.HTTPError(f"complete {name} failed [{done.status_code}]: {done.text[:500]}", response=done)
