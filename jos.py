@@ -37,13 +37,27 @@ def get_job(job_id: str) -> dict:
     return r.json()
 
 
-def _paginated(job_id: str, kind: str, offset: int) -> list:
+def _list_all(job_id: str, kind: str, limit: int = 100) -> list:
+    """All entries of a job sub-list (events/progress/outputs), oldest first.
+
+    Platform 2.0 lists are cursor-paginated newest-first: {data, has_more, next_cursor};
+    pass next_cursor back as `after` for the next (older) page.
+    """
     base, headers = config()
-    r = requests.get(f"{base}/batch/jobs/{job_id}/{kind}", headers=headers,
-                     params={"offset": offset, "limit": 100}, timeout=30)
-    r.raise_for_status()
-    d = r.json()
-    return d.get(kind) or d.get("data") or d.get("entries") or []
+    items: list = []
+    after = None
+    while True:
+        params: dict[str, Any] = {"limit": limit}
+        if after:
+            params["after"] = after
+        r = requests.get(f"{base}/batch/jobs/{job_id}/{kind}", headers=headers, params=params, timeout=30)
+        r.raise_for_status()
+        d = r.json()
+        items.extend(d.get("data") or d.get(kind) or [])
+        after = d.get("next_cursor")
+        if not d.get("has_more") or not after:
+            break
+    return list(reversed(items))
 
 
 def pipelines() -> list[dict]:
@@ -57,37 +71,30 @@ def pipelines() -> list[dict]:
 
 def watch(job_id: str, interval: int = 10) -> str:
     last = None
-    eo = po = 0
+    seen: set = set()
     print("\nWatching job ...")
     while True:
         status = get_job(job_id).get("status")
         if status != last:
             print(f"[status] {status}")
             last = status
-        for e in _paginated(job_id, "events", eo):
-            print(f"  [event][{e.get('level')}] {e.get('event_type')}: {e.get('message') or '-'}")
-            eo += 1
-        for p in _paginated(job_id, "progress", po):
-            print(f"  [progress] step={p.get('step')} {p.get('message') or '-'}")
-            po += 1
+        for kind in ("events", "progress"):
+            for e in _list_all(job_id, kind):
+                key = (kind, e.get("id") or (e.get("created_at"), e.get("message"), e.get("step")))
+                if key in seen:
+                    continue
+                seen.add(key)
+                if kind == "events":
+                    print(f"  [event][{e.get('level')}] {e.get('event_type')}: {e.get('message') or '-'}")
+                else:
+                    print(f"  [progress] step={e.get('step')} {e.get('message') or '-'}")
         if status in TERMINAL:
             return status
         time.sleep(interval)
 
 
 def get_outputs(job_id: str) -> list[dict]:
-    base, headers = config()
-    outputs, offset = [], 0
-    while True:
-        r = requests.get(f"{base}/batch/jobs/{job_id}/outputs", headers=headers,
-                         params={"limit": 50, "offset": offset}, timeout=30)
-        r.raise_for_status()
-        d = r.json()
-        outputs.extend(d.get("outputs") or d.get("data") or [])
-        if offset + 50 >= d.get("total", len(outputs)):
-            break
-        offset += 50
-    return outputs
+    return _list_all(job_id, "outputs")
 
 
 def fetch_output_text(ref: str) -> str:
