@@ -108,6 +108,7 @@ cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
 
 # Option A — uv (recommended)
 uv sync                       # creates .venv and installs dependencies
+uv sync --extra judge         # + anthropic, only for the LLM judge (5_evaluate/llm_judge.py, summarize.py)
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 
 # Option B — plain venv + pip

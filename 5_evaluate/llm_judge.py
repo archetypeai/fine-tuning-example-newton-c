@@ -10,7 +10,7 @@ Three-mode evaluation (mirrors the base repo): closed-set strict and open-ended 
 come from evaluate_results.py; this adds open-ended **LLM-judged**.
 
 Setup:
-    pip install anthropic
+    uv sync --extra judge          # or: python -m pip install anthropic
     # ANTHROPIC_API_KEY in .env (separate from the ATAI platform key)
 
 Usage:

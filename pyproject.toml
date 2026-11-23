@@ -12,3 +12,6 @@ dependencies = [
 [project.optional-dependencies]
 # Only needed to regenerate the UCF101 subset from source (1_prepare_data/ucf101_dataset.py).
 data = ["huggingface_hub>=0.20"]
+judge = [
+    "anthropic>=2.13.0",
+]
