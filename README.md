@@ -105,8 +105,22 @@ State flows between steps through small files in `dataset/` (`file_ids.json`,
 
 ```bash
 cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
-uv sync                       # or, without uv: python -m pip install requests opencv-python pillow
+
+# Option A — uv (recommended)
+uv sync                       # creates .venv and installs dependencies
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+
+# Option B — plain venv + pip
+python3 -m venv .venv
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+python -m pip install requests opencv-python pillow
 ```
+
+With the venv active, run each step as `python <script>` (or skip activation and use
+`uv run python <script>`). Leave it with `deactivate`.
+
+If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they take precedence over
+`.env` — run `unset ATAI_API_ENDPOINT ATAI_API_KEY` first.
 
 ## Getting the data
 
