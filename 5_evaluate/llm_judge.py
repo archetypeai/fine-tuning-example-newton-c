@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LLM-as-judge scoring of open-ended predictions, using Claude Opus 4.8.
+"""LLM-as-judge scoring of open-ended predictions, using Claude Opus 5.5.
 
 The strict substring matcher in evaluate_results.py undercounts paraphrases — e.g.
 "applying makeup to the eyes" is semantically right for `ApplyEyeMakeup` but contains
@@ -17,6 +17,9 @@ Usage:
     python 5_evaluate/llm_judge.py --finetuned
     python 5_evaluate/llm_judge.py --baseline
     python 5_evaluate/llm_judge.py <job_id> <labels.json>
+
+Judge model: Claude Opus 5.5 by default. Override with `--judge-model <id>` or
+JUDGE_MODEL=<id> in .env (any current Claude model, e.g. claude-sonnet-5-5).
 """
 
 from __future__ import annotations
@@ -33,14 +36,17 @@ sys.path.insert(0, str(REPO))
 import jos
 from evaluate_results import _load, predictions_for_job  # reuse fetch + label loading
 
-MODEL = "claude-opus-4-8"
+DEFAULT_MODEL = "claude-opus-5-5"
+# Models that accept the server-side refusal fallback (others are called without it).
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
+                   "claude-fable-5-2", "claude-fable-5-1"}
 SYSTEM = (
     "You grade a video action-recognition model. Given the ground-truth action label "
     "and the model's free-text answer, decide whether the answer correctly identifies "
     "that action (a paraphrase or more specific/general description of the same action "
     "counts as correct; a different action does not). Be strict but fair."
 )
-# Opus 4.8 removed `temperature` — steer determinism via the prompt + structured output.
+# No `temperature` on current models — steer determinism via the prompt + structured output.
 VERDICT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -52,17 +58,36 @@ VERDICT_SCHEMA = {
 }
 
 
-def judge(client: anthropic.Anthropic, actual: str, prediction: str) -> dict:
-    resp = client.messages.create(
-        model=MODEL,
-        max_tokens=256,
+def judge_model(args: list[str] | None = None) -> str:
+    """--judge-model <id> on the command line, else JUDGE_MODEL in env/.env, else the default."""
+    args = args or []
+    if "--judge-model" in args:
+        return args[args.index("--judge-model") + 1]
+    from atai_ft import dotenv_get
+    return dotenv_get("JUDGE_MODEL") or DEFAULT_MODEL
+
+
+def judge(client: anthropic.Anthropic, actual: str, prediction: str, model: str = DEFAULT_MODEL) -> dict:
+    # Current models think adaptively (counted in max_tokens); low effort suits a yes/no grade.
+    params = dict(
+        model=model,
+        max_tokens=4096,
         system=SYSTEM,
-        output_config={"format": {"type": "json_schema", "schema": VERDICT_SCHEMA}},
+        output_config={"effort": "low",
+                       "format": {"type": "json_schema", "schema": VERDICT_SCHEMA}},
         messages=[{"role": "user", "content":
                    f"Ground-truth action: {actual}\nModel's answer: {prediction!r}\n"
                    "Does the answer correctly identify the action?"}],
     )
-    text = next(b.text for b in resp.content if b.type == "text")
+    if model in FALLBACK_MODELS:
+        # Re-runs a safety-declined request on a fallback model instead of failing.
+        resp = client.beta.messages.create(**params, betas=["server-side-fallback-2026-07-01"],
+                                           fallbacks="default")
+    else:
+        resp = client.messages.create(**params)
+    text = next((b.text for b in resp.content if b.type == "text"), None)
+    if resp.stop_reason != "end_turn" or text is None:
+        return {"correct": False, "reason": f"judge returned no verdict (stop_reason={resp.stop_reason})"}
     return json.loads(text)
 
 
@@ -87,13 +112,14 @@ def main() -> None:
         if key:
             os.environ["ANTHROPIC_API_KEY"] = key
 
+    model = judge_model(args)
     preds = predictions_for_job(job_id)
     client = anthropic.Anthropic()
     n = min(len(preds), len(labels))
     correct = 0
-    print(f"Judging {n} predictions for {job_id} with {MODEL} ...\n")
+    print(f"Judging {n} predictions for {job_id} with {model} ...\n")
     for i, (pred, actual) in enumerate(zip(preds[:n], labels[:n])):
-        v = judge(client, actual, pred)
+        v = judge(client, actual, pred, model)
         ok = bool(v.get("correct"))
         correct += ok
         mark = "OK " if ok else "XX "

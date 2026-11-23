@@ -3,7 +3,7 @@
 
 Merges two inference runs for a model into the base-repo's per-class table:
   - closed-set run    (tag <model>)       -> closed-set correct/total per class (substring)
-  - open-ended run    (tag <model>_open)  -> Opus 4.8 judged correct/total per class
+  - open-ended run    (tag <model>_open)  -> LLM-judged correct/total per class
 
 Prereqs — run both inference jobs and let them reach COMPLETED:
     python 4_inference/run_inference.py --baseline
@@ -11,6 +11,7 @@ Prereqs — run both inference jobs and let them reach COMPLETED:
 Then:
     python 5_evaluate/summarize.py --baseline        # or --finetuned
     python 5_evaluate/summarize.py --compare         # baseline vs fine-tuned, both modes
+Judge model: Claude Opus 5.5 by default; override with --judge-model <id> or JUDGE_MODEL in .env.
 
 Notes are left as "—" placeholders — that column is manual qualitative analysis.
 """
@@ -43,8 +44,8 @@ def closed_per_class(tag: str):
     return classes, correct, total
 
 
-def judged_per_class(tag: str):
-    """Open-ended: Claude Opus 4.8 judges whether each free-text answer is correct."""
+def judged_per_class(tag: str, model: str):
+    """Open-ended: a Claude judge decides whether each free-text answer is correct."""
     import anthropic
     from llm_judge import judge
 
@@ -61,7 +62,7 @@ def judged_per_class(tag: str):
     client = anthropic.Anthropic()
     for pred, actual in zip(preds, labels):
         total[actual] += 1
-        if judge(client, actual, pred).get("correct"):
+        if judge(client, actual, pred, model).get("correct"):
             correct[actual] += 1
     return classes, correct, total
 
@@ -77,14 +78,14 @@ def _pair(ok_a: dict, tot_a: dict, ok_b: dict, tot_b: dict, c: str) -> str:
     return f"{a} → {b}"
 
 
-def compare() -> None:
+def compare(judge_model: str) -> None:
     """Baseline vs fine-tuned, both modes, per class — one table."""
     print("Closed-set scoring (baseline, finetuned) ...")
     classes, bc_ok, bc_tot = closed_per_class("baseline")
     _,       fc_ok, fc_tot = closed_per_class("finetuned")
-    print("Open-ended LLM-judged scoring (baseline_open, finetuned_open) — Claude Opus 4.8, ~150 calls ...")
-    _, bj_ok, bj_tot = judged_per_class("baseline_open")
-    _, fj_ok, fj_tot = judged_per_class("finetuned_open")
+    print(f"Open-ended LLM-judged scoring (baseline_open, finetuned_open) — {judge_model}, ~150 calls ...")
+    _, bj_ok, bj_tot = judged_per_class("baseline_open", judge_model)
+    _, fj_ok, fj_tot = judged_per_class("finetuned_open", judge_model)
 
     print("\n## Per-class breakdown — baseline → fine-tuned\n")
     print("| Class | Closed-set (base → FT) | Open-ended LLM-judged (base → FT) |")
@@ -104,17 +105,19 @@ def compare() -> None:
 
 def main() -> None:
     args = sys.argv[1:]
+    from llm_judge import judge_model as _judge_model
+    jm = _judge_model(args)
 
     if "--compare" in args:
-        compare()
+        compare(jm)
         return
 
     model = "finetuned" if "--finetuned" in args else "baseline"
 
     print(f"Closed-set scoring ({model}) ...")
     classes, c_ok, c_tot = closed_per_class(model)
-    print(f"Open-ended LLM-judged scoring ({model}_open) — calling Claude Opus 4.8 per clip ...")
-    _, j_ok, j_tot = judged_per_class(f"{model}_open")
+    print(f"Open-ended LLM-judged scoring ({model}_open) — calling {jm} per clip ...")
+    _, j_ok, j_tot = judged_per_class(f"{model}_open", jm)
 
     cs_total = sum(c_ok.values()); cs_n = sum(c_tot.values())
     oe_total = sum(j_ok.values()); oe_n = sum(j_tot.values())

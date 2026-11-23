@@ -96,17 +96,27 @@ take `--baseline`, `--finetuned`, or (except `llm_judge.py`) `--compare`.
 
 | Script | Scores | Cost | Use it when |
 |---|---|---|---|
-| `summarize.py` | Closed-set **and** open-ended (LLM-judged), one per-class table | ~75 Claude calls (~$0.07) per model | Default — needs both runs (closed + open) for that model |
+| `summarize.py` | Closed-set **and** open-ended (LLM-judged), one per-class table | ~75 Claude calls per model | Default — needs both runs (closed + open) for that model |
 | `evaluate_results.py` | Closed-set only, with precision / recall / F1 | Free | Quick check right after the closed-set run |
 | `llm_judge.py` | Open-ended only, with the judge's reason for every clip | ~75 Claude calls | You want to see *why* a clip was marked right or wrong |
 
 Open-ended answers are free text (e.g. "applying eye makeup"), so they're graded by
-Claude (`claude-opus-4-8`) rather than substring match. Needs `ANTHROPIC_API_KEY` in
-`.env` and `uv sync --extra judge`.
+a Claude judge rather than substring match. Needs `ANTHROPIC_API_KEY` in `.env` and
+`uv sync --extra judge`.
+
+The judge defaults to **Claude Opus 5.5** (`claude-opus-5-5`). To use another model, set
+`JUDGE_MODEL` in `.env` or pass `--judge-model` to `llm_judge.py` / `summarize.py`:
+
+```bash
+python 5_evaluate/llm_judge.py --baseline --judge-model claude-sonnet-5-5
+```
+
+Use a current Claude model (4.6 or newer). Judge both runs of a before/after comparison
+with the **same** model — different judges grade borderline answers differently.
 
 `summarize.py --compare` caveats:
 - Needs **all four** jobs `COMPLETED` (baseline + fine-tuned × closed + open).
-- It **re-judges both open runs** → ~150 Opus 4.8 calls (~$0.14). It's the one-shot
+- It **re-judges both open runs** → ~150 judge calls. It's the one-shot
   before/after view; if you've already eyeballed `summarize --baseline` vs `--finetuned`,
   you don't strictly need it.
 
@@ -181,7 +191,7 @@ Following the base repo, score the test set three ways:
 |---|---|---|---|
 | **Closed-set, strict** | lists the 10 candidate labels | substring match | `run_inference.py [--baseline]` → `evaluate_results.py` |
 | **Open-ended, strict** | no labels ("what action?") | substring match | `run_inference.py --open-ended [--baseline]` → `evaluate_results.py` |
-| **Open-ended, LLM-judged** | no labels | **Claude Opus 4.8** judges semantic match | …then `llm_judge.py` |
+| **Open-ended, LLM-judged** | no labels | a **Claude** judge (Opus 5.5 by default) checks semantic match | …then `llm_judge.py` |
 
 Closed-set is the headline recognition number; the open-ended gap measures how much of
 that score is *vocabulary* vs *recognition*. The LLM judge recovers credit for correct
@@ -198,6 +208,9 @@ Held-out test set (75 clips, 10 classes):
 |---|---|---|
 | Closed-set, strict (substring) | 70 / 75 = 93.3% | **72 / 75 = 96.0%** (+2) |
 | Open-ended, LLM-judged (Opus 4.8) | 70 / 75 = 93.3% | **71 / 75 = 94.7%** (+1) |
+
+> These results were judged with Claude Opus 4.8, the judge at the time. The default is
+> now Opus 5.5 — pass `--judge-model claude-opus-4-8` to reproduce them exactly.
 
 The fine-tune learned to emit the dataset's terse class labels and **recovered exactly the
 granularity gap we set out to fix** — `BasketballDunk`, which the base model collapses to
