@@ -307,6 +307,9 @@ The **only** difference from a baseline job is the added `worker.checkpoint` inp
   }
 ```
 
+Checkpoints are scoped to the org that trained them, so you can't use the IDs from this
+example: run step 5 on your own data to get your own `ckp_…`.
+
 `run_inference.py` builds this automatically: with no `--baseline`, it reads
 `dataset/checkpoint_id.txt` (written by step 5) and attaches it on `worker.checkpoint`.
 
