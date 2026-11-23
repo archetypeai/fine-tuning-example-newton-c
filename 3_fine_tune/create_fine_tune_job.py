@@ -66,7 +66,7 @@ def main() -> None:
     final = atai_ft.watch(job_id)
     status = final.get("status")
     print(f"\nFinished: {status}")
-    if status == "COMPLETED":
+    if status in ("SUCCEEDED", "COMPLETED"):
         ckpts = atai_ft.get_checkpoints(job_id)
         print(f"checkpoints ({len(ckpts)}):")
         for c in ckpts:
