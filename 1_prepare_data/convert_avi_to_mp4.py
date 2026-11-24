@@ -14,7 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path("data/UCF101_subset")
+ROOT = Path(__file__).resolve().parent.parent / "data" / "UCF101_subset"
 
 
 def remux_or_encode(avi: Path, mp4: Path) -> str:

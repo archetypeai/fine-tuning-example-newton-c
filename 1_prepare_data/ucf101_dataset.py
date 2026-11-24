@@ -1,7 +1,10 @@
-"""Download and load the UCF101-subset dataset from HuggingFace Hub.
+"""Download the 10-class UCF101 subset and convert it to .mp4.
 
-Source: https://huggingface.co/datasets/sayakpaul/ucf101-subset
-10 action classes, ~300 short clips, ~100 MB tar.gz.
+    python 1_prepare_data/ucf101_dataset.py     # needs: uv sync --extra data, ffmpeg
+
+Source: https://huggingface.co/datasets/sayakpaul/ucf101-subset, a 10-class subset of
+UCF101 (Soomro, Zamir and Shah, CRCV-TR-12-01, 2012). 405 clips (train 300 / val 30 /
+test 75), ~170 MB tar.gz. The .avi clips are remuxed to .mp4 without re-encoding.
 
 Expected structure after extraction:
     UCF101_subset/
@@ -22,7 +25,10 @@ FILENAME = "UCF101_subset.tar.gz"
 QUESTION = "What action is being performed in this video?"
 
 
-def download_and_extract(cache_dir: str | Path = "data") -> Path:
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+
+
+def download_and_extract(cache_dir: str | Path = DATA_DIR) -> Path:
     """Download the UCF101 subset tarball and extract. Returns the extracted root dir."""
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
@@ -69,3 +75,11 @@ def load_split(
         for clip in clips:
             rows.append((str(clip), QUESTION, class_dir.name))
     return rows
+
+
+if __name__ == "__main__":
+    # Download + extract the .avi clips, then remux each to .mp4 (what make_dataset.py reads).
+    import convert_avi_to_mp4
+
+    download_and_extract()
+    convert_avi_to_mp4.main()

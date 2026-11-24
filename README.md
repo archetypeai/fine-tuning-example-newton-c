@@ -4,7 +4,9 @@ A hands-on example of **fine-tuning Archetype AI's Newton C model** (`newton/c:2
 and measuring whether the fine-tuned model beats the base model on a video task.
 
 The task is **video action recognition**: given a short clip, name the action. We use
-a 10-class subset of [UCF101](https://www.crcv.ucf.edu/data/UCF101.php).
+a 10-class subset of [UCF101](https://www.crcv.ucf.edu/data/UCF101.php). **The clips aren't included in this
+repository**: one command downloads them ([Get the data](#get-the-data)); see
+[Data attribution](#data-attribution).
 
 Everything runs in the cloud against the **Prod** platform through the API. You don't
 need a GPU or the model weights — just an API key.
@@ -32,14 +34,14 @@ C 2.5.1-8b is the only Newton model fine-tunable on Prod today — C 2.6 and Fus
 cp .env.example .env          # set ATAI_API_KEY (endpoint defaults to Prod)
 
 # Option A — uv (recommended)
-uv sync                       # creates .venv and installs dependencies
-uv sync --extra judge         # + anthropic, only for the LLM judge (5_evaluate/llm_judge.py, summarize.py)
+uv sync --extra data          # creates .venv; + huggingface_hub to download the clips
+uv sync --extra data --extra judge   # + anthropic, for the LLM judge (5_evaluate/llm_judge.py, summarize.py)
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
 
 # Option B — plain venv + pip
 python3 -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
-python -m pip install requests opencv-python pillow
+python -m pip install requests opencv-python pillow huggingface_hub
 python -m pip install anthropic   # only for the LLM judge
 ```
 
@@ -49,15 +51,19 @@ With the venv active, run each step as `python <script>` (or skip activation and
 If your shell exports `ATAI_API_ENDPOINT` / `ATAI_API_KEY`, they take precedence over
 `.env` — run `unset ATAI_API_ENDPOINT ATAI_API_KEY` first.
 
-## Getting the data
+## Get the data
 
-Nothing to download: the 10-class subset (405 clips, ~300 MB as `.mp4`) is committed under
-`data/UCF101_subset/{train,val,test}/<Class>/`, so step 1 runs right after cloning.
+The UCF101 clips aren't redistributed here. Download the 10-class subset (405 clips,
+~170 MB) from the Hugging Face Hub and convert it to `.mp4` (needs `ffmpeg` and the
+`data` extra from Setup):
 
-To regenerate it from source, `uv sync --extra data`, then run
-`1_prepare_data/ucf101_dataset.py` (downloads `sayakpaul/ucf101-subset` from the Hugging
-Face Hub) and `1_prepare_data/convert_avi_to_mp4.py`. To use your own clips, put them in
-the same `<split>/<Class>/*.mp4` layout.
+```bash
+python 1_prepare_data/ucf101_dataset.py     # → data/UCF101_subset/{train,val,test}/<Class>/*.mp4
+```
+
+The clips this example was run and scored on are byte for byte what this produces
+(checked 2026-11-23). To use your own clips, put them in the same
+`<split>/<Class>/*.mp4` layout.
 
 ## Run it
 
@@ -67,7 +73,7 @@ once for the base model, once for the fine-tuned model.
 
 | Step | Command | What it does |
 |------|---------|--------------|
-| 1. Prepare | `python 1_prepare_data/make_dataset.py` | UCF101 clips → `messages` JSONL (frames inline as base64) |
+| 1. Prepare | `python 1_prepare_data/ucf101_dataset.py`<br>`python 1_prepare_data/make_dataset.py` | Download the UCF101 subset ([Get the data](#get-the-data)), then turn the clips into `messages` JSONL (frames inline as base64) |
 | 2. Upload | `python 2_upload/upload_files.py` | Upload the train/val JSONL; record `file_ids` |
 | 3. Baseline | `python 4_inference/run_inference.py --baseline`<br>`python 4_inference/run_inference.py --baseline --open-ended` | Classify the test set with the **base** C model via JOS batch (`activity-detection`) — the "before". Two runs: closed-set, then open-ended |
 | 4. Evaluate baseline | `python 5_evaluate/evaluate_results.py --baseline`<br>`python 5_evaluate/llm_judge.py --baseline`<br>`python 5_evaluate/summarize.py --baseline` | Score the "before": closed-set (label match, free), then open-ended (LLM-judged, with per-clip reasons), then both in one per-class table. See [Scoring options](#scoring-options) |
@@ -344,7 +350,7 @@ the *direction* (fine-tuning fixes `BasketballDunk`, a net change of a clip or t
 other class trading off) as the result, not the per-clip counts. Two runs so far: June
 +2 closed / +1 open, 2.0 run +1 closed / −1 open — same `BasketballDunk` fix both times.
 
-- **Deterministic:** data prep (fixed frame sampling on committed clips) and **baseline**
+- **Deterministic:** data prep (fixed frame sampling on the downloaded clips) and **baseline**
   closed-set inference (`do_sample: false`, greedy) — so the 68/75 closed-set baseline
   should reproduce *as long as the platform's base `newton/c:2.5.1-8b-base` checkpoint and
   the `activity-detection` pipeline are unchanged*. (Open-ended answers moved between the
@@ -367,3 +373,30 @@ different class trading off — expected for a 300-clip demo on a near-saturated
   video workload needs C 2.6, you can serve it but not fine-tune it.
 - All uploads use the multipart presigned flow (`/files/uploads/initiate|complete`); the
   simple `POST /files` rejects JSONL.
+
+## Licence
+
+The code is under the [Apache License 2.0](LICENSE). The UCF101 clips aren't included
+and aren't covered by it; see [Data attribution](#data-attribution).
+
+## Data attribution
+
+All video clips used here come from **UCF101**:
+
+- **Authors:** Khurram Soomro, Amir Roshan Zamir, Mubarak Shah (Center for Research in
+  Computer Vision, University of Central Florida).
+- **Citation:** K. Soomro, A. R. Zamir and M. Shah, "UCF101: A Dataset of 101 Human
+  Actions Classes From Videos in The Wild", CRCV-TR-12-01, November 2012,
+  [arXiv:1212.0402](https://arxiv.org/abs/1212.0402). [Dataset page](https://www.crcv.ucf.edu/data/UCF101.php).
+- **Subset:** the 10-class subset [`sayakpaul/ucf101-subset`](https://huggingface.co/datasets/sayakpaul/ucf101-subset) on the
+  Hugging Face Hub, built with the code from TensorFlow's
+  [video loading tutorial](https://www.tensorflow.org/tutorials/load_data/video).
+- **Terms:** the UCF101 page states no licence (it shows "© 2011 CRCV"). The Hugging Face
+  repository is labelled Apache-2.0, but that label is the uploader's; the clips remain
+  UCF101's.
+- **No endorsement:** neither the UCF101 authors nor the subset's uploader are involved
+  in this example or endorse it.
+
+**What this example changes:** the subset's `.avi` clips are remuxed to `.mp4` (no
+re-encoding, audio dropped). `make_dataset.py` and `run_inference.py` then sample 8
+evenly spaced frames per clip, resize them to at most 448 px and encode them as JPEG.
