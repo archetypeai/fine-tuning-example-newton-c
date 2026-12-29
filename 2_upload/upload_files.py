@@ -24,8 +24,8 @@ DATA_DIR = REPO / "dataset"
 
 
 def content_tag(path: Path) -> str:
-    """Short hash of file content. Platform file_ids are immutable, so we version
-    by content: changed data -> new id (uploads), identical data -> same id (reused)."""
+    """Short hash of file content. A file_id is the file's name, so we version by
+    content: changed data -> new id, identical data -> same id."""
     h = hashlib.sha1(path.read_bytes()).hexdigest()[:8]
     return h
 
@@ -42,7 +42,7 @@ def main() -> None:
     print(f"Uploading {len(paths)} file(s) ...")
     for p in paths:
         # Name = split + content hash, so re-uploading changed data lands under a
-        # fresh immutable id (platform file_ids can't be overwritten).
+        # fresh id and leaves the file an earlier job used as it was.
         upload_name = f"newton_c_{p.stem}_{content_tag(p)}.jsonl"
         fid = atai_ft.upload_file(p, upload_name=upload_name)
         file_ids[p.stem] = fid

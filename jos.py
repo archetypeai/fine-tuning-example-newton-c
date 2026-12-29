@@ -1,4 +1,4 @@
-"""Minimal JOS batch client for Newton C inference on dev.
+"""JOS batch jobs for Newton C inference.
 
 Fine-tuning uses the canonical /fine-tuning API (see atai_ft.py). Inference —
 including with a fine-tuned C model — runs as a JOS batch job on /batch/jobs
@@ -9,32 +9,19 @@ Reads ATAI_API_ENDPOINT + ATAI_API_KEY from .env (see .env.example).
 
 from __future__ import annotations
 
-import re
 import time
-from typing import Any
 
-import requests
-
-from atai_ft import config  # reuse .env loading + auth header
+from atai_ft import client, get, post
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "CANCELED", "STOPPED"}
 
 
 def create_job(payload: dict) -> dict:
-    base, headers = config()
-    r = requests.post(f"{base}/batch/jobs",
-                      headers={**headers, "Content-Type": "application/json"},
-                      json=payload, timeout=60)
-    if not r.ok:
-        raise requests.HTTPError(f"create_job failed [{r.status_code}]: {r.text[:1000]}", response=r)
-    return r.json()
+    return post("/batch/jobs", payload)
 
 
 def get_job(job_id: str) -> dict:
-    base, headers = config()
-    r = requests.get(f"{base}/batch/jobs/{job_id}", headers=headers, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    return get(f"/batch/jobs/{job_id}")
 
 
 def _list_all(job_id: str, kind: str, limit: int = 100) -> list:
@@ -43,30 +30,20 @@ def _list_all(job_id: str, kind: str, limit: int = 100) -> list:
     Platform 2.0 lists are cursor-paginated newest-first: {data, has_more, next_cursor};
     pass next_cursor back as `after` for the next (older) page.
     """
-    base, headers = config()
     items: list = []
-    after = None
+    after: dict = {}
     while True:
-        params: dict[str, Any] = {"limit": limit}
-        if after:
-            params["after"] = after
-        r = requests.get(f"{base}/batch/jobs/{job_id}/{kind}", headers=headers, params=params, timeout=30)
-        r.raise_for_status()
-        d = r.json()
-        items.extend(d.get("data") or d.get(kind) or [])
-        after = d.get("next_cursor")
-        if not d.get("has_more") or not after:
+        page = get(f"/batch/jobs/{job_id}/{kind}", limit=limit, **after)
+        items.extend(page.get("data") or [])
+        if not page.get("has_more") or not page.get("next_cursor"):
             break
+        after = {"after": page["next_cursor"]}
     return list(reversed(items))
 
 
 def pipelines() -> list[dict]:
     """Registry of available JOS pipelines (keys, types, versions)."""
-    base, headers = config()
-    r = requests.get(f"{base}/batch/registry/pipelines", headers=headers, timeout=30)
-    r.raise_for_status()
-    d = r.json()
-    return d.get("data") or d.get("pipelines", [])
+    return get("/batch/registry/pipelines", limit=100).get("data", [])
 
 
 def watch(job_id: str, interval: int = 10) -> str:
@@ -98,14 +75,6 @@ def get_outputs(job_id: str) -> list[dict]:
 
 
 def fetch_output_text(ref: str) -> str:
-    """Download an output artifact. A relative ref (e.g. /files/download/...) is
-    rooted at ATAI_API_ENDPOINT and needs auth; an absolute presigned URL doesn't."""
-    base, headers = config()
-    if ref.startswith("/"):
-        # strip legacy version / /api prefixes; base already ends in /api
-        path = re.sub(r"^/(api|v0\.\d+)(?=/)", "", ref)
-        r = requests.get(f"{base}{path}", headers=headers, timeout=60)
-    else:
-        r = requests.get(ref, timeout=60)
-    r.raise_for_status()
-    return r.text
+    """Download an output artifact. A ref is a root path (/api/files/fil_…/content);
+    strip its /api, since the client's endpoint already ends in it."""
+    return client().requests_download(client().api_endpoint + ref.removeprefix("/api")).text

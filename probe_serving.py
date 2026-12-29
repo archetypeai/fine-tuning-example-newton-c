@@ -20,26 +20,21 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import requests
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jos
-from atai_ft import config
+from archetypeai import ApiError
+from atai_ft import client, get
 
 PIPELINE_KEY = "activity-detection"
 CHECKPOINT_PORT = "worker.checkpoint"
 
 
 def check_training() -> None:
-    base, headers = config()
-    url = f"{base}/fine-tuning/jobs"
     try:
-        r = requests.get(url, headers=headers, params={"limit": 1}, timeout=30)
-        ok = r.status_code == 200
-        print(f"  training API   GET /fine-tuning/jobs -> {r.status_code} "
-              f"{'OK' if ok else '(unexpected)'}")
-    except requests.RequestException as e:
-        print(f"  training API   GET /fine-tuning/jobs -> ERROR {e}")
+        get("/fine-tuning/jobs", limit=1)
+        print("  training API   GET /fine-tuning/jobs -> OK")
+    except ApiError as e:
+        print(f"  training API   GET /fine-tuning/jobs -> {e}")
 
 
 def check_serving() -> bool:
@@ -67,8 +62,7 @@ def check_serving() -> bool:
 
 
 def main() -> None:
-    base, _ = config()
-    print(f"Endpoint: {base}\n")
+    print(f"Endpoint: {client().api_endpoint}\n")
     check_training()
     has_port = check_serving()
     print()

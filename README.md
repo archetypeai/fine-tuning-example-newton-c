@@ -41,7 +41,7 @@ source .venv/bin/activate     # Windows: .venv\Scripts\activate
 # Option B — plain venv + pip
 python3 -m venv .venv
 source .venv/bin/activate     # Windows: .venv\Scripts\activate
-python -m pip install requests opencv-python pillow huggingface_hub
+python -m pip install "archetypeai>=26.12.7.0" opencv-python pillow huggingface_hub
 python -m pip install anthropic   # only for the LLM judge
 ```
 
@@ -202,7 +202,10 @@ Fine-tuning and inference go through **different** APIs:
 > Since platform 2.0 all paths are relative to `ATAI_API_ENDPOINT=https://platform.u1.archetypeai.app/api`
 > (the old `api.u1.archetypeai.app/v0.5|v0.6` host no longer resolves).
 
-`atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference.
+`atai_ft.py` wraps the fine-tuning API; `jos.py` wraps batch inference. Both run on the
+[official python client](https://github.com/archetypeai/python-client), tagged
+`client="agent_skills"`. The client uploads the files; it has no fine-tuning or batch methods yet,
+so those calls go through its `requests_get` / `requests_post`.
 
 ### Which model?
 
@@ -371,8 +374,9 @@ different class trading off — expected for a 300-clip demo on a near-saturated
 - **Prod.** Endpoints and model availability differ across environments (stage/dev).
 - **C 2.6 and Fusion are not fine-tunable** (see [Which model?](#which-model)). If your
   video workload needs C 2.6, you can serve it but not fine-tune it.
-- All uploads use the multipart presigned flow (`/files/uploads/initiate|complete`); the
-  simple `POST /files` rejects JSONL.
+- Uploads go through the client (`POST /files`), which takes JSONL since late 2026.
+- **If a fine-tune fails**, the reason is in `GET /fine-tuning/jobs/{id}/logs`, which
+  `create_fine_tune_job.py` prints while it watches. `/events` shows only `exit=1`.
 
 ## Licence
 
