@@ -2,8 +2,8 @@
 """Create and watch a Newton C LoRA fine-tune job on the canonical API.
 
 Uses POST /fine-tuning/jobs with the uploaded train/eval file_ids. Watches the
-job to a terminal state, then records the produced fine_tuned_model name (used by
-4_inference) to dataset/fine_tuned_model.txt.
+job to a terminal state, then records the best checkpoint's id (used by 4_inference)
+in dataset/checkpoint_id.txt.
 
 Usage:
     python 3_fine_tune/create_fine_tune_job.py [--epochs auto] [--name newton-c-ucf101]
@@ -66,13 +66,13 @@ def main() -> None:
     final = atai_ft.watch(job_id)
     status = final.get("status")
     print(f"\nFinished: {status}")
-    if status in ("SUCCEEDED", "COMPLETED"):
+    if atai_ft.succeeded(final):
         ckpts = atai_ft.get_checkpoints(job_id)
         print(f"checkpoints ({len(ckpts)}):")
         for c in ckpts:
             m = c.get("metrics", {})
             print(f"  {c['id']}  step={c.get('step')}  eval_loss={m.get('eval_loss')}  epoch={m.get('epoch')}")
-        # Serving uses the checkpoint id (config.checkpoint_id on the base variant).
+        # Serving attaches the checkpoint id on the worker.checkpoint port of the base variant.
         # A fine-tune can save several checkpoints (one per save_steps); pick the one
         # with the best (lowest) validation loss — that's what the val split is for.
         # Fall back to the latest step when no eval_loss is reported.
@@ -83,12 +83,9 @@ def main() -> None:
             (DATA_DIR / "checkpoint_id.txt").write_text(best["id"])
             print(f"\nbest checkpoint (lowest eval_loss) = {best['id']}  → dataset/checkpoint_id.txt")
             print("  (override with: run_inference.py --checkpoint <ckp_id>)")
-        if final.get("fine_tuned_model"):
-            (DATA_DIR / "fine_tuned_model.txt").write_text(final["fine_tuned_model"])
         print("Next: python 4_inference/run_inference.py")
     else:
-        if final.get("errors"):
-            print("errors:", json.dumps(final["errors"])[:600])
+        print("The reason is in the events above.")
         sys.exit(1)
 
 

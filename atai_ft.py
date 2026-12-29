@@ -1,31 +1,33 @@
-"""Client for the canonical Archetype AI fine-tuning API (platform API 2.0).
+"""The fine-tuning API, through the official Archetype AI python client.
 
 Newton C is Archetype's C-series multimodal model. Fine-tuning runs through the
-OpenAI-style `/fine-tuning/` API (the same service the Console uses), reachable
-with an API key. Paths are relative to ATAI_API_ENDPOINT
-(https://platform.u1.archetypeai.app/api since platform 2.0).
+OpenAI-style `/fine-tuning/` API (the same service the Console uses). The client
+(https://github.com/archetypeai/python-client) uploads the files; it has no fine-tuning
+methods yet, so the other calls go through its requests_get / requests_post, which add
+the headers and the retries.
 
-Endpoints:
-    POST /files                          upload a training/validation file
-    POST /fine-tuning/jobs               create a job
-    GET  /fine-tuning/jobs[/{id}]        list / retrieve
-    GET  /fine-tuning/jobs/{id}/events   job events
+Endpoints, relative to ATAI_API_ENDPOINT (https://platform.u1.archetypeai.app/api):
+    POST /files                               upload a training/validation file
+    POST /fine-tuning/jobs                    create a job
+    GET  /fine-tuning/jobs/{id}               status and outcome
+    GET  /fine-tuning/jobs/{id}/logs          every event, the worker's included
     GET  /fine-tuning/jobs/{id}/checkpoints   checkpoints produced
-    POST /fine-tuning/jobs/{id}/pause|resume
-    GET  /fine-tuning/checkpoints        org checkpoints (warm-start picker)
 
-A succeeded job exposes `fine_tuned_model` — the served model name used for inference.
 Reads ATAI_API_ENDPOINT + ATAI_API_KEY from .env (see .env.example).
 """
 
 from __future__ import annotations
 
+import functools
+import json
 import os
+import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-import requests
+from archetypeai import ApiError, ArchetypeAI
 
 _ENV_FILE = Path(__file__).parent / ".env"
 FT = "/fine-tuning"
@@ -45,62 +47,52 @@ def _load_dotenv() -> dict[str, str]:
     return out
 
 
-def config() -> tuple[str, dict[str, str]]:
+@functools.cache
+def client() -> ArchetypeAI:
     env = _load_dotenv()
     base = (os.environ.get("ATAI_API_ENDPOINT") or env.get("ATAI_API_ENDPOINT") or "").rstrip("/")
     key = os.environ.get("ATAI_API_KEY") or env.get("ATAI_API_KEY") or ""
     if not base or not key:
-        raise RuntimeError("Set ATAI_API_ENDPOINT and ATAI_API_KEY in .env")
-    return base, {"Authorization": f"Bearer {key}"}
+        raise SystemExit("Set ATAI_API_ENDPOINT and ATAI_API_KEY in .env")
+    return ArchetypeAI(key, api_endpoint=base.removesuffix("/api") + "/api", client="agent_skills")
+
+
+def get(path: str, **params: Any) -> dict:
+    return client().requests_get(client().api_endpoint + path, params=params)
+
+
+def post(path: str, body: dict | None = None) -> dict:
+    """POST once: a repeated create would start a second job, so it isn't marked idempotent."""
+    return client().requests_post(client().api_endpoint + path,
+                                  data_payload=json.dumps(body) if body is not None else b"",
+                                  additional_headers={"Content-Type": "application/json"})
 
 
 def dotenv_get(key: str, default: str | None = None) -> str | None:
     return os.environ.get(key) or _load_dotenv().get(key, default)
 
 
-def upload_file(path: str | Path, upload_name: str | None = None) -> str:
-    """Upload one file and return its file_id.
-
-    Uses the 3-step multipart-presigned flow (/files/uploads/initiate|part|complete),
-    which accepts application/x-ndjson and handles large JSONL (inline base64 frames
-    grow fast). The simple POST /files rejects x-ndjson at the multipart validator.
-    """
-    base, headers = config()
-    p = Path(path)
-    name = upload_name or p.name
-    size = p.stat().st_size
-    jh = {**headers, "Content-Type": "application/json"}
-
-    init = requests.post(f"{base}/files/uploads/initiate", headers=jh,
-                         json={"filename": name, "file_type": "application/x-ndjson", "num_bytes": size},
-                         timeout=60)
-    if init.status_code == 409:
-        return name  # already uploaded under this name — reuse it
-    if not init.ok:
-        raise requests.HTTPError(f"initiate {name} failed [{init.status_code}]: {init.text[:500]}", response=init)
-    body = init.json()
-    upload_id, parts = body["upload_id"], body["parts"]
-
-    completed = []
+def uploaded(name: str) -> bool:
     try:
-        with p.open("rb") as f:
-            for part in parts:
-                f.seek(part["offset"])
-                chunk = f.read(part["length"])
-                put = requests.put(part["url"], data=chunk, headers={"Content-Length": str(len(chunk))}, timeout=600)
-                put.raise_for_status()
-                completed.append({"part_number": part["part_number"],
-                                  "part_token": put.headers.get("ETag", "").strip('"')})
-    except Exception:
-        requests.post(f"{base}/files/uploads/{upload_id}/abort", headers=headers, timeout=30)
+        return bool(client().files.get_metadata(file_id=name).get("is_valid"))
+    except ApiError as e:
+        if e.status_code == 404:
+            return False
         raise
 
-    done = requests.post(f"{base}/files/uploads/{upload_id}/complete", headers=jh,
-                        json={"parts": completed}, timeout=120)
-    if not done.ok:
-        raise requests.HTTPError(f"complete {name} failed [{done.status_code}]: {done.text[:500]}", response=done)
-    data = done.json()
-    return data.get("file_id") or data.get("file_name") or name
+
+def upload_file(path: str | Path, upload_name: str | None = None) -> str:
+    """Upload one file under `upload_name` and return its file_id (= that name).
+
+    A name that is already there is reused: sending it again would replace the stored copy,
+    and a job still in the queue would fail to read it.
+    """
+    name = upload_name or Path(path).name
+    if uploaded(name):
+        return name
+    with tempfile.TemporaryDirectory() as d:  # the client names the file after its path
+        copy = shutil.copyfile(path, Path(d) / name)
+        return client().files.local.upload(str(copy))["file_id"]
 
 
 def newton_file(file_id: str) -> dict:
@@ -119,7 +111,6 @@ def create_newton_job(
     learning_rate_multiplier: float | str = "auto",
 ) -> dict:
     """Create a LoRA fine-tuning job for the Newton C model."""
-    base, headers = config()
     body: dict[str, Any] = {
         "model": "newton",
         "method": {"type": "lora", "lora": {"hyperparameters": {
@@ -138,66 +129,26 @@ def create_newton_job(
     if seed is not None:
         body["seed"] = seed
 
-    r = requests.post(f"{base}{FT}/jobs", headers={**headers, "Content-Type": "application/json"},
-                      json=body, timeout=60)
-    if not r.ok:
-        raise requests.HTTPError(f"create_job failed [{r.status_code}]: {r.text[:1000]}", response=r)
-    return r.json()
+    return post(f"{FT}/jobs", body)
 
 
 def get_job(job_id: str) -> dict:
-    base, headers = config()
-    r = requests.get(f"{base}{FT}/jobs/{job_id}", headers=headers, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    return get(f"{FT}/jobs/{job_id}")
 
 
-def list_jobs(model: str | None = None, limit: int = 20) -> list[dict]:
-    base, headers = config()
-    params = {"limit": limit}
-    if model:
-        params["model"] = model
-    r = requests.get(f"{base}{FT}/jobs", headers=headers, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json().get("data", [])
-
-
-def _job_list(job_id: str, kind: str, after: str | None, limit: int = 100) -> list[dict]:
-    base, headers = config()
-    params: dict[str, Any] = {"limit": limit}
-    if after:
-        params["after"] = after
-    r = requests.get(f"{base}{FT}/jobs/{job_id}/{kind}", headers=headers, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json().get("data", [])
-
-
-def get_events(job_id: str, after: str | None = None) -> list[dict]:
-    return _job_list(job_id, "events", after)
+def get_logs(job_id: str) -> list[dict]:
+    """The newest events, the worker's included. `/events` has only the job's lifecycle:
+    a failed run shows "exit=1" there, and its reason only here."""
+    return get(f"{FT}/jobs/{job_id}/logs", limit=100).get("data", [])
 
 
 def get_checkpoints(job_id: str) -> list[dict]:
-    return _job_list(job_id, "checkpoints", None)
+    return get(f"{FT}/jobs/{job_id}/checkpoints", limit=100).get("data", [])
 
 
-def list_checkpoint_options(model: str | None = None, limit: int = 50) -> list[dict]:
-    base, headers = config()
-    params: dict[str, Any] = {"limit": limit}
-    if model:
-        params["model"] = model
-    r = requests.get(f"{base}{FT}/checkpoints", headers=headers, params=params, timeout=30)
-    r.raise_for_status()
-    return r.json().get("data", [])
-
-
-def pause(job_id: str) -> None:
-    base, headers = config()
-    requests.post(f"{base}{FT}/jobs/{job_id}/pause", headers=headers, timeout=30).raise_for_status()
-
-
-def resume(job_id: str) -> None:
-    base, headers = config()
-    requests.post(f"{base}{FT}/jobs/{job_id}/resume", headers=headers, timeout=30).raise_for_status()
+def succeeded(job: dict) -> bool:
+    """COMPLETED only says the job ran; `outcome` says whether it worked."""
+    return job.get("status") in {"SUCCEEDED", "COMPLETED"} and job.get("outcome") in (None, "SUCCESS")
 
 
 def watch(job_id: str, interval: int = 15) -> dict:
@@ -206,13 +157,19 @@ def watch(job_id: str, interval: int = 15) -> dict:
     seen: set[str] = set()
     print(f"\nWatching {job_id} ...")
     while True:
-        job = get_job(job_id)
+        try:
+            job, events = get_job(job_id), get_logs(job_id)
+        except ApiError as e:
+            if e.status_code is not None and e.status_code < 500:
+                raise
+            print(f"  (platform unreachable, still watching: {e})")
+            time.sleep(interval)
+            continue
         status = job.get("status")
         if status != last_status:
             print(f"[status] {status}")
             last_status = status
         # events are newest-first; print any we haven't seen, oldest-first
-        events = get_events(job_id)
         for e in reversed(events):
             eid = e.get("id") or f"{e.get('created_at')}-{e.get('message')}"
             if eid in seen:

@@ -13,8 +13,8 @@ lists the candidate action labels), uploads it, runs the job, and saves the job 
 
 Usage:
     python 4_inference/run_inference.py --baseline
-    python 4_inference/run_inference.py            # uses dataset/fine_tuned_model.txt
-    python 4_inference/run_inference.py --model "<fine_tuned_model_name>"
+    python 4_inference/run_inference.py            # uses dataset/checkpoint_id.txt
+    python 4_inference/run_inference.py --checkpoint ckp_...
 """
 
 from __future__ import annotations
@@ -73,7 +73,7 @@ def main() -> None:
     args = p.parse_args()
 
     # The fine-tuned C model is served by running the BASE variant and attaching
-    # its LoRA checkpoint via config.checkpoint_id (the platform merges the adapter
+    # its LoRA checkpoint on the worker.checkpoint port (the platform merges the adapter
     # onto the base). model_variant is always a base variant; baseline omits the
     # checkpoint, fine-tuned adds it.
     model_variant = args.base_variant
@@ -103,8 +103,8 @@ def main() -> None:
 
     import hashlib
     from atai_ft import upload_file  # reuse the same /files upload helper
-    # Name by content hash: platform file_ids are immutable, so a fixed name would
-    # 409-reuse a stale eval file when the records change (frames/classes/count).
+    # Name by content hash: a file_id is the file's name, and re-uploading a name replaces
+    # the file, which a running job may still be reading.
     tag_hash = hashlib.sha1(eval_path.read_bytes()).hexdigest()[:8]
     file_id = upload_file(eval_path, upload_name=f"newton_c_eval_infer_{tag}_{tag_hash}.jsonl")
     print(f"Uploaded eval file_id={file_id}")
